@@ -40,7 +40,7 @@ async function boot() {
   const open = new Set([...COLS, 'settings']);
   const got = (k, s) => { if (!s.metadata.fromCache && open.delete(k) && !open.size) { fresh = true; if (!S.setup && !later) setup(1); } render(); };
   for (const c of COLS) db.collection(c).onSnapshot(s => { D[c] = s.docs.map(d => ({ ...d.data(), id: d.id })); got(c, s); });
-  db.doc('settings/main').onSnapshot(s => { if (step > 1 && !s.exists) return; const v = s.exists ? s.data() : {}; S = { ...structuredClone(DEFAULTS), ...structuredClone(v), seller: { ...DEFAULTS.seller, ...v.seller } }; if (!trying) paint(S.theme); got('settings', s); });
+  db.doc('settings/main').onSnapshot(s => { if (step > 1 && !s.exists) return; const v = s.exists ? s.data() : {}; S = { ...structuredClone(DEFAULTS), ...structuredClone(v), seller: { ...DEFAULTS.seller, ...v.seller } }; if (!trying) paint(S.theme); got('settings', s); if (step === 1 && S.setup && Store.status().linked && !working) close(); });
 }
 
 /* ---------- Meldungen und Dialoge ---------- */
@@ -204,7 +204,7 @@ async function saveJob(next) {
   if (!C.name.trim()) { $('c-name').focus(); throw fail('Gib dem Auftrag einen Namen.'); }
   const calc = calcJob(p, S, priceOf);
   if (!calc.preis && !calc.grams && !calc.hours) throw fail('Trag zuerst Filament oder Druckzeit ein.');
-  if (old && activeInvoice(old.id)) throw fail('Dazu gibt es schon eine Rechnung. Storniere sie zuerst.');
+  if (old && activeInvoice(old.id)) throw fail(HASINV());
   const id = C.id || uid();
   if (old?.printedAt) await put('expenses', 'strom-' + id, powerExpense({ id, name: C.name.trim(), calc, ist: old.ist }, old.printedAt));
   const fileIds = [...C.fileIds];
@@ -268,12 +268,12 @@ let jobTab = 'jobs', q = '', jf = 'offen';
 const offersOf = id => D.belege.filter(b => b.jobId === id && b.type === 'angebot');
 const activeInvoice = id => D.belege.find(b => b.jobId === id && b.type === 'rechnung' && !b.storno);
 const STAT = { entwurf: 'Berechnet', angebot: 'Angebot offen', angenommen: 'Angenommen', abgelehnt: 'Abgelehnt' };
-const tags = j => `<span class="tag${j.printedAt ? ' ok' : ''}">${j.printedAt ? 'Gedruckt' : STAT[j.status] || 'Berechnet'}</span>` + (j.paidAt ? '<span class="tag ok">Bezahlt</span>' : activeInvoice(j.id) ? '<span class="tag w">Rechnung offen</span>' : '');
+const tags = j => `<span class="tag${j.printedAt ? ' ok' : ''}">${j.printedAt ? 'Gedruckt' : STAT[j.status] || 'Berechnet'}</span>` + (j.paidAt ? '<span class="tag ok">Bezahlt</span>' : biz() && activeInvoice(j.id) ? '<span class="tag w">Rechnung offen</span>' : '');
 // Echte Werte nach dem Druck (j.ist) gelten für Bestand, Strom und Übersicht. Der vereinbarte Preis bleibt.
 const real = j => { const c = j.calc, all = c.grams + c.loss, g = j.ist?.g ?? all, hours = j.ist?.min != null ? j.ist.min / 60 : c.hours, f = c.hours ? hours / c.hours : 0; return { g, hours, kwh: c.hours ? c.kwh * f : hours * S.watt / 1000, strom: c.hours ? c.strom * f : hours * S.watt / 1000 * S.ct / 100, use: id => (c.use[id] || 0) * (all ? g / all : 1) }; };
 const powerExpense = (j, date) => ({ type: 'strom', date, amount: round2(real(j).strom), kwh: real(j).kwh, text: 'Strom für ' + j.name, jobId: j.id });
 const desc = (a, b) => a < b ? 1 : a > b ? -1 : 0;
-const lastOffer = id => offersOf(id).sort((a, b) => desc(a.id, b.id))[0];
+const lastOffer = id => offersOf(id).filter(shown).sort((a, b) => desc(a.id, b.id))[0];
 // Der eine Schritt, der bei diesem Auftrag gerade dran ist: [Text, Aktion, Zusatz]
 function nextStep(j) {
   const inv = activeInvoice(j.id);
@@ -287,13 +287,13 @@ const nextBtn = (j, cls) => { const n = nextStep(j); return `<button class="btn 
 const jobRow = j => `<div class="itw${j.photo ? ' ph' : ''}">${j.photo ? `<img data-b="${h(j.photo)}" alt="" loading="lazy">` : ''}<button class="it" data-a="job" data-id="${h(j.id)}"><b>${h(j.name)}</b><span class="r">${eur(j.calc.preis)}</span><span class="sm mut">${h([j.cust, GROUPS[j.group], de(j.createdAt)].filter(Boolean).join(' · '))}</span><span>${tags(j)}</span></button>${nextBtn(j, 'nx')}</div>`;
 function drawJobs() {
   const v = $('jobs'), foc = document.activeElement?.id === 'q';
-  const T = { jobs: 'Aufträge', angebot: 'Angebote', rechnung: 'Rechnungen' }; if (!biz() && !D.belege.some(b => b.type !== 'angebot')) { delete T.rechnung; if (jobTab === 'rechnung') jobTab = 'jobs'; }
+  const T = { jobs: 'Aufträge', angebot: 'Angebote', rechnung: 'Rechnungen' }; if (!biz()) { delete T.rechnung; if (jobTab === 'rechnung') jobTab = 'jobs'; }
   const hit = s => s.toLowerCase().includes(q.toLowerCase());
   let list;
   if (jobTab === 'jobs') {
     const js = D.jobs.filter(j => hit(j.name + ' ' + j.cust + ' ' + j.note) && (q || jf === 'alle' || (jf === 'offen') === !(j.printedAt && j.paidAt || j.status === 'abgelehnt'))).sort((a, b) => desc(a.createdAt, b.createdAt));
     list = js.map(jobRow).join('');
-  } else list = D.belege.filter(b => (jobTab === 'angebot' ? b.type === 'angebot' : b.type !== 'angebot') && hit(b.id + b.customer.name + b.text)).sort((a, b) => desc(a.date + a.id, b.date + b.id)).map(b => {
+  } else list = D.belege.filter(b => shown(b) && (jobTab === 'angebot' ? b.type === 'angebot' : b.type !== 'angebot') && hit(b.id + b.customer.name + b.text)).sort((a, b) => desc(a.date + a.id, b.date + b.id)).map(b => {
     const j = byId('jobs', b.jobId), st = b.type === 'storno' ? 'Storno' : b.storno ? 'Storniert' : b.type === 'angebot' ? (j?.status === 'abgelehnt' ? 'Abgelehnt' : j?.status === 'angebot' ? 'Offen' : 'Angenommen') : j?.paidAt ? 'Bezahlt' : b.until < today() ? 'Überfällig' : 'Offen';
     return `<button class="it" data-a="beleg" data-id="${h(b.id)}"><b>${h(b.id)}</b><span class="r">${eur(b.total)}</span><span class="sm mut">${h([b.customer.name, b.text, de(b.date)].filter(Boolean).join(' · '))}</span><span><span class="tag${st === 'Bezahlt' || st === 'Angenommen' ? ' ok' : st === 'Überfällig' ? ' w' : ''}">${st}</span></span></button>`;
   }).join('');
@@ -315,7 +315,7 @@ function printed(j) {
 }
 function openJob(id) {
   const j = byId('jobs', id); if (!j) return close();
-  const c = j.calc, inv = activeInvoice(id), at = $('dlg').scrollTop, same = detail === id, open = same && $('j-more')?.open;
+  const c = j.calc, inv = biz() && activeInvoice(id), at = $('dlg').scrollTop, same = detail === id, open = same && $('j-more')?.open;
   const lines = [['Material', c.material], ['Verlust (Spülen, Farbwechsel)', c.verlust || 0], ['Strom', c.strom], ['Planung', c.planung], ['Zusatzkosten', c.extra], ['Versand', c.versand], [c.own ? 'Anpassung' : 'Aufschlag', c.auf], ['Umsatzsteuer', c.ust || 0]].filter(l => Math.abs(l[1]) > 0.0001);
   show(j.name, `<div>${tags(j)}</div>
   <p class="mut">${h([j.cust, GROUPS[j.group], j.qty > 1 ? j.qty + ' Stück' : '', gram(c.grams), nf(c.hours, 1, 0) + ' Std Druck'].filter(Boolean).join(' · '))}</p>${j.plates ? `<p class="mut" style="overflow-wrap:anywhere">${h(plateText(j.plates))} aus ${h(j.plates.file)}</p>` : ''}${j.note ? `<p>${h(j.note)}</p>` : ''}
@@ -341,6 +341,8 @@ function toCalc(j, copy) {
 
 /* ---------- Belege ---------- */
 const taxOf = b => b.tax ?? 'klein'; // ältere Belege
+// Privat und Gewerbe sind getrennt: Im Privatmodus sind Rechnungen und gewerbliche Angebote ausgeblendet, nicht gelöscht.
+const shown = b => biz() || taxOf(b) === 'privat';
 const NOTE19 = 'Steuerfrei nach § 19 Abs. 1 UStG (Kleinunternehmerregelung). Es wird keine Umsatzsteuer berechnet.';
 async function nextNr(prefix, date) {
   const st = Store.status(); let tail = '';
@@ -361,6 +363,7 @@ const PRIVNOTE = 'Privates Angebot, keine gewerbliche Tätigkeit. Es wird keine 
 // Private Angebote tragen den Namen der App, keine Angaben zur Person.
 const sellerSnap = () => Object.fromEntries(SELLER.map(k => [k, biz() ? S.seller[k] : '']));
 const MADE = 'Dieses Angebot wurde erstellt mit M.A.R.I.A.N. 3.0';
+const HASINV = () => biz() ? 'Dazu gibt es schon eine Rechnung. Storniere sie zuerst.' : 'Zu diesem Auftrag gibt es im Gewerbemodus eine Rechnung. Leg ihn mit „Nochmal drucken“ neu an, wenn du etwas ändern willst.';
 const hasFirm = () => !!(S.logo || S.taxMode || SELLER.some(k => S.seller[k]));
 const sellerOk = () => S.taxMode && ['name', 'owner', 'address', 'tax'].every(k => S.seller[k].trim());
 const taxFits = j => (taxNow() === 'regel') === !!j.calc.ust ? '' : `Dieser Auftrag wurde ${j.calc.ust ? 'mit' : 'ohne'} Umsatzsteuer berechnet. Öffne „Bearbeiten“ und speichere ihn neu.`;
@@ -407,7 +410,7 @@ function editOffer(id) {
   });
 }
 function waText(b) {
-  const s = b.seller.name || taxOf(b) === 'privat' ? b.seller : S.seller, L = [`*${TITLE[b.type]} ${b.id}*`, `Hallo${b.customer.name ? ' ' + b.customer.name : ''},`, b.type === 'angebot' ? 'hier ist dein Angebot:' : 'hier ist deine Rechnung. Das PDF schicke ich dir dazu.', '', `*${b.text}*`, `Menge: ${b.qty} Stück`];
+  const s = taxOf(b) === 'privat' ? DEFAULTS.seller : b.seller.name ? b.seller : S.seller, L = [`*${TITLE[b.type]} ${b.id}*`, `Hallo${b.customer.name ? ' ' + b.customer.name : ''},`, b.type === 'angebot' ? 'hier ist dein Angebot:' : 'hier ist deine Rechnung. Das PDF schicke ich dir dazu.', '', `*${b.text}*`, `Menge: ${b.qty} Stück`];
   if (b.material) L.push('Material: ' + b.material); if (b.split && b.items) L.push('', ...hideUp(b.items).map(i => `${i.t}${i.q ? ` (${i.q})` : ''}: ${eur(i.sum)}`), ...(b.ust ? [`Umsatzsteuer: ${eur(b.ust)}`] : []), ''); else if (b.versand) L.push('Versand ist im Preis enthalten.');
   L.push(`*Preis: ${eur(b.total)}*`, `${b.type === 'angebot' ? 'Gültig bis' : 'Zahlbar bis'}: ${de(b.until)}`);
   if (b.type === 'rechnung' && s.bank) L.push('Bankverbindung: ' + s.bank);
@@ -461,7 +464,7 @@ const docSnap = () => ({ logo: biz() && S.logo || '', doc: docCol(S.doc) }); // 
 // Zu helle Akzentfarbe wäre auf weißem Papier nicht lesbar, dann gilt sie nur für Linien.
 const docInk = b => { const c = docCol(b.doc); return { ...c, tx: contrast(c.head, '#222222') >= 4.5 ? '#222222' : '#ffffff', title: contrast(c.acc, '#ffffff') >= 4.5 ? c.acc : '#222222' }; };
 function belegDoc(b) {
-  const an0 = b.type === 'angebot', priv = taxOf(b) === 'privat', s = b.seller, T = TITLE[b.type], regel = taxOf(b) === 'regel', net = round2(b.total - (b.ust || 0)), sgn = b.type === 'storno' ? -1 : 1, sep = b.versand && Math.abs(net) > b.versand, ware = round2(net - (sep ? sgn * b.versand : 0)), one = round2(ware / b.qty), even = Math.abs(one * b.qty - ware) < 0.005;
+  const an0 = b.type === 'angebot', priv = taxOf(b) === 'privat', s = priv ? DEFAULTS.seller : b.seller, T = TITLE[b.type], regel = taxOf(b) === 'regel', net = round2(b.total - (b.ust || 0)), sgn = b.type === 'storno' ? -1 : 1, sep = b.versand && Math.abs(net) > b.versand, ware = round2(net - (sep ? sgn * b.versand : 0)), one = round2(ware / b.qty), even = Math.abs(one * b.qty - ware) < 0.005;
   const rows = [{ t: b.text, sub: [b.material && 'Material: ' + b.material, b.versand && !sep && 'inklusive Versand'].filter(Boolean).join(', '), q: `${b.qty} Stk.`, one: even ? nf(one, 2) : 'pauschal', sum: nf(ware, 2) }]; const split = an0 && b.split && b.items?.length > 0; if (split) rows.splice(0, 1, ...hideUp(b.items).map(i => ({ t: i.t, sub: '', q: i.q, sum: nf(i.sum, 2) }))); else if (sep) rows.push({ t: 'Versand', sub: '', q: '1', one: nf(sgn * b.versand, 2), sum: nf(sgn * b.versand, 2) });
   const an = b.type === 'angebot', rg = b.type === 'rechnung', who = b.customer.name, from = [s.name, ...s.address.split(/\n|,\s*/)].map(x => x.trim()).filter(Boolean);
   const text = [regel ? '' : steuer(b)]; if (b.note) text.push(b.note);
@@ -704,10 +707,11 @@ function setPin() {
 }
 /* ---------- Sicherung und Schutz ---------- */
 async function drawSafe() {
-  const e = $('safe'); if (!e) return; const s = Store.status(), bio = Lock.on() && await Lock.canBio(), old = s.linked && s.backup && s.backup < today(-3);
+  const e = $('safe'); if (!e) return; const s = Store.status(), bio = Lock.on() && await Lock.canBio(), old = s.linked && s.backup && s.backup < today(-3), u = await Store.usage(), mb = n => nf(n / 1e6, 1) + ' MB';
   const html = `<h2>Sicherung und Schutz</h2>
   <div><h3>Automatische Sicherung</h3><p>${s.linked ? (s.backup ? `Zuletzt in Google Drive gesichert am ${de(s.backup)}.` : 'Die erste Sicherung kommt mit dem nächsten Abgleich.') + ' Das passiert einmal am Tag, wenn du die App benutzt. Die letzten 30 bleiben erhalten.' : 'Einmal am Tag legt die App eine Kopie auf diesem Gerät ab. Geht das Gerät verloren, hilft das nicht. Verbinde dafür Google Drive oder speichere unten eine Sicherungsdatei.'}</p>${old ? '<p class="warn">Die letzte Sicherung ist mehr als 3 Tage alt. Tippe auf „Jetzt abgleichen“.</p>' : ''}<div class="row" style="margin-top:8px"><button class="btn" data-a="backupList">Frühere Sicherung zurückholen</button></div></div>
   ${s.linked ? `<div><h3>Wer hat Zugriff?</h3>${s.shared?.length ? `<p class="warn">Achtung: ${s.shared.length === 1 ? 'Eine Datei ist' : s.shared.length + ' Dateien sind'} in Google Drive für andere freigegeben. Öffne sie und entferne die Freigabe: ${s.shared.slice(0, 5).map(f => f.link ? `<a href="${h(f.link)}" target="_blank" rel="noopener" style="color:inherit">${h(f.name)}</a>` : h(f.name)).join(', ')}</p>` : `<p>${s.checked ? `Keine Datei der App ist in Google Drive freigegeben. Geprüft am ${new Date(s.checked).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' })}.` : 'Noch nicht geprüft.'}</p>`}<div class="row" style="margin-top:8px"><button class="btn" data-a="checkShared">Jetzt prüfen</button></div></div>` : ''}
+  <div><h3>Speicher auf diesem Gerät</h3><p>Druckdateien, Fotos und Belege belegen hier ${mb(u.size)}.${s.linked ? (u.free ? ` Davon liegen ${mb(u.free)} schon in Google Drive und können hier weg. Die App holt sie beim Öffnen wieder, dafür brauchst du dann Internet.` : '') : ' Verbindest du Google Drive, kannst du sie dort ablegen und hier Platz schaffen.'}</p>${s.linked && u.free ? '<div class="row" style="margin-top:8px"><button class="btn" data-a="freeUp">Speicher freigeben</button></div>' : ''}</div>
   <div><h3>App-Sperre</h3><p>${Lock.on() ? 'An. Die App fragt beim Öffnen und nach 5 Minuten Pause nach der PIN.' : 'Aus. Wer dein entsperrtes Gerät in der Hand hat, kann die App öffnen.'} Sie ist ein Sichtschutz und verschlüsselt die Daten nicht.</p><div class="row" style="margin-top:8px">${Lock.on() ? `<button class="btn" data-a="lockNow">Jetzt sperren</button><button class="btn" data-a="setPin">PIN ändern</button>${bio ? `<button class="btn" data-a="bio">${Lock.bio() ? 'Fingerabdruck ausschalten' : 'Fingerabdruck oder Gesicht nutzen'}</button>` : ''}<button class="btn bad" data-a="lockOff">Sperre ausschalten</button>` : '<button class="btn" data-a="setPin">PIN einrichten</button>'}</div></div>`;
   if (e.dataset.h !== html) { e.dataset.h = html; e.innerHTML = html; }
 }
@@ -801,7 +805,7 @@ const takeSeller = () => { S = { ...S, taxMode: biz() ? $('w-taxMode').value : S
 const STAND = '2026-12-26';
 function setup(n) {
   if (n !== 1 && !fresh) return; const g = Store.status(), nav = (b, x = 'Weiter') => `<div class="row"><button class="btn p">${x}</button>${b ? `<button type="button" class="btn" data-a="setup" data-n="${b}">Zurück</button>` : ''}</div>`, T = i => $(i).value.trim();
-  if (n === 1) show('Willkommen', `${brandImg('')}<p>Hier berechnest du Preise für deine 3D-Drucke und machst daraus Angebote, auf Wunsch auch Rechnungen. Die Einrichtung dauert etwa zwei Minuten.</p>
+  if (n === 1) show('Willkommen', `${brandImg('')}${resetNote()}<p>Hier berechnest du Preise für deine 3D-Drucke und machst daraus Angebote, auf Wunsch auch Rechnungen. Die Einrichtung dauert etwa zwei Minuten.</p>
     ${g.linked ? `<p>Verbunden mit ${h(g.email)}.</p><button class="btn p" data-a="setup" data-n="2">Weiter</button>` : g.google ? '<p>Mit deinem Google-Konto haben Handy und PC denselben Stand. Die App sieht nur Dateien, die sie selbst anlegt.</p><button class="btn p" data-a="gLink" style="min-height:52px">Mit Google verbinden</button><button class="btn" data-a="setup" data-n="2">Erst mal nur auf diesem Gerät</button>' : '<button class="btn p" data-a="setup" data-n="2" style="min-height:52px">Einrichten</button>'}
     <button class="btn" data-a="restore">Sicherung einspielen</button><button class="btn" data-a="setupLater">Später einrichten</button><p class="sm"><a href="datenschutz.html" style="color:inherit">Datenschutz</a></p>`);
   if (n === 2) show('Wie nutzt du die App?', `<div class="modes"><button type="button" class="btn${S.mode === 'privat' ? ' p' : ''}" data-a="mode" data-m="privat"><b>Privat</b><span>Preise ausrechnen und private Angebote verschicken. Name und Steuernummer brauchst du nicht.</span></button><button type="button" class="btn${S.mode === 'gewerbe' ? ' p' : ''}" data-a="mode" data-m="gewerbe"><b>Gewerbe</b><span>Angebote und Rechnungen mit Firmendaten, Steuernummer und Umsatzsteuer.</span></button></div><p class="sm mut">Du kannst später unter „Mehr“ wechseln. Deine Daten bleiben erhalten.</p><div class="row"><button type="button" class="btn" data-a="setup" data-n="1">Zurück</button></div>`);
@@ -817,12 +821,11 @@ function setup(n) {
 function drawMore() {
   const v = $('more-view'); if (v.contains(document.activeElement) && document.activeElement.matches('input,textarea') || v.dataset.dirty) return;
   const s = S.seller, B = S.bounds, step = ['bis ' + B[0] + ' €', `${B[0]} bis ${B[1]} €`, `${B[1]} bis ${B[2]} €`, 'über ' + B[2] + ' €'];
-  const stored = D.files.reduce((a, f) => a + f.size, 0) / 1e6;
   v.innerHTML = `<div class="row sp"><h1>Mehr</h1><div class="row"><button class="btn" data-a="tour" data-i="0">Tour starten</button><button class="btn" data-a="update">Nach neuer Version suchen</button><button class="btn fix" data-a="toColors">Farben ändern</button></div></div>
   <div id="drive" class="form" style="gap:10px"></div>
   <div id="safe" class="form" style="gap:18px"></div>
   <form id="setForm" class="form" style="gap:28px" autocomplete="off">
-  <div class="form"><h2>Nutzung</h2><label class="f">Wofür nutzt du die App?<select id="s-mode">${opt('privat', 'Privat: rechnen und private Angebote', biz() ? 'gewerbe' : 'privat')}${opt('gewerbe', 'Gewerbe: Angebote und Rechnungen', biz() ? 'gewerbe' : 'privat')}</select></label>${biz() ? '<div class="row"><button type="button" class="btn" data-a="toPriv">Zurück zu Privat</button></div>' : hasFirm() ? '<p class="sm mut">Deine Firmendaten sind noch gespeichert. Private Angebote zeigen sie nicht.</p><div class="row"><button type="button" class="btn" data-a="firmDel">Firmendaten zurücksetzen</button></div>' : ''}</div>
+  <div class="form"><h2>Nutzung</h2><label class="f">Wofür nutzt du die App?<select id="s-mode">${opt('privat', 'Privat: rechnen und private Angebote', biz() ? 'gewerbe' : 'privat')}${opt('gewerbe', 'Gewerbe: Angebote und Rechnungen', biz() ? 'gewerbe' : 'privat')}</select></label>${biz() ? '<div class="row"><button type="button" class="btn" data-a="toPriv">Zurück zu Privat</button></div>' : hasFirm() ? '<p class="sm mut">Deine Firmendaten sind noch gespeichert, aber ausgeblendet. Private Angebote enthalten sie nie.</p><div class="row"><button type="button" class="btn" data-a="firmDel">Firmendaten zurücksetzen</button></div>' : ''}</div>
   <div class="form"><h2>Preise</h2><div class="g4">${ufld('s-priceKg', 'Filament', '€/kg', S.priceKg)}${ufld('s-watt', h(S.printer) || 'Drucker', 'W', S.watt)}${ufld('s-ct', 'Strom', 'ct', S.ct)}${ufld('s-planH', 'Planung je Stunde', '€', S.planH)}</div></div>
   <div class="form"><h2>Aufschlag nach Selbstkosten</h2><table><tr><th>Selbstkosten</th><th>Bekannte %</th><th>Verkauf %</th></tr>${step.map((t, i) => `<tr><td>${t}</td><td><input id="s-b${i}" aria-label="Bekannte ${t}" inputmode="decimal" value="${inp(S.pctBek[i])}"></td><td><input id="s-v${i}" aria-label="Verkauf ${t}" inputmode="decimal" value="${inp(S.pctVk[i])}"></td></tr>`).join('')}</table><p class="sm mut">Jeder Satz gilt nur für den Teil in seiner Stufe. Freunde und Familie zahlen Material, Strom und Zusatzkosten ohne Aufschlag.</p></div>
   <div class="form"><h2>Filamentverlust</h2><div class="g4">${ufld('s-start', 'Spülen vor jedem Druck', 'g', S.start)}${ufld('s-change', 'Je Farbwechsel', 'g', S.change)}</div><label class="c"><input type="checkbox" id="s-lossIn"${S.lossIn ? ' checked' : ''}>Verlust in den Preis einrechnen</label><p class="sm mut">Die Angaben aus Bambu Studio enthalten Stützen und Rand schon, das Spülen vor dem Start aber nicht.</p></div>
@@ -832,11 +835,35 @@ function drawMore() {
   <button class="btn p">Einstellungen speichern</button></form>
   ${D.customers.length ? `<div><h2>Kunden</h2><div class="list">${D.customers.slice().sort((a, b) => a.name.localeCompare(b.name)).map(c => `<button class="it" data-a="cust" data-id="${h(c.id)}"><b>${h(c.name)}</b><span class="r mut">${(n => n + (n === 1 ? ' Auftrag' : ' Aufträge'))(D.jobs.filter(j => j.cust === c.name).length)}</span><span class="sm mut">${h(c.address)}</span></button>`).join('')}</div></div>` : ''}
   <div class="form" style="gap:10px"><h2>Export und Sicherung</h2><p>Excel enthält alles zum Weiterrechnen. Die Sicherung enthält alles, auch Druckdateien, Fotos und Belege, und lässt sich hier wieder einspielen.</p><div class="row"><button class="btn" data-a="xlsx">Excel-Export</button><button class="btn" data-a="backup">Sicherung speichern</button><button class="btn" data-a="restore">Sicherung einspielen</button><input type="file" id="r-file" accept=".zip,.json" hidden></div>
-  <p class="sm mut">Druckdateien belegen ${nf(stored, 1)} MB. <a href="datenschutz.html" style="color:inherit">Datenschutz</a>. Stand der App: ${de(STAND)}</p></div>
-  <div class="fix" id="colors"></div>`; drawColors(); drawSync();
+  <p class="sm mut"><a href="datenschutz.html" style="color:inherit">Datenschutz</a>. Stand der App: ${de(STAND)}</p></div>
+  <div class="fix" id="colors"></div>
+  <div class="form" style="gap:10px"><h2>Werkseinstellung</h2><p>Löscht alle Daten der App und beginnt wieder bei der Einrichtung.${Store.status().linked ? ' Dein Google-Konto bleibt verbunden.' : ''}</p><div class="row"><button class="btn bad" data-a="factory">Auf Werkseinstellung zurücksetzen</button></div></div>`; drawColors(); drawSync();
 }
 $('more-view').addEventListener('input', e => { if (e.target.closest('#setForm')) $('more-view').dataset.dirty = 1; });
 document.addEventListener('change', e => { if (e.target.id !== 's-mode') return; const on = biz(e.target.value), f = $('setForm'); for (const x of f.querySelectorAll('.biz')) x.hidden = !on; });
+// Werkseinstellung. Reihenfolge und Drive-Ordner regelt Store.reset().
+function factory() {
+  const s = Store.status(), n = D.belege.filter(b => b.type !== 'angebot').length;
+  show('Auf Werkseinstellung zurücksetzen', `<p>Danach fängt die App komplett von vorne an. Gelöscht werden Aufträge, Angebote, Rechnungen, Kunden, Ausgaben, Filament, Dateien, Einstellungen und App-Sperre${s.linked ? ' auf diesem Gerät und auf allen Geräten, die mit demselben Google-Konto verbunden sind' : ' auf diesem Gerät'}.${n ? ` <b>Darunter ${n === 1 ? 'ist 1 Rechnung' : `sind ${n} Rechnungen`} aus dem Gewerbemodus.</b>` : ''}</p>
+  ${s.linked ? `<p>Dein Google-Konto bleibt verbunden. In Google Drive wird nichts gelöscht: Die bisherigen Dateien kommen im Ordner „M.A.R.I.A.N. 3.0“ in den Ordner „Alte Dateien“.</p><p class="warn">Willst du alles vollständig löschen, lösch danach in Google Drive den Ordner „Alte Dateien“ selbst und leere dort den Papierkorb.</p>${s.token ? '' : '<p class="warn">Dafür muss die App mit Google Drive abgeglichen sein. Tippe zuerst auf „Jetzt abgleichen“.</p>'}` : '<p class="warn">Du bist nicht mit Google Drive verbunden. Ohne Sicherungsdatei sind deine Daten danach endgültig weg.</p>'}
+  <p>Mit einer Sicherungsdatei kannst du deine Daten später wieder einspielen.</p>
+  <button type="button" class="btn" data-a="backup">Sicherung speichern</button>${s.linked && !s.token ? '<button type="button" class="btn p" data-a="factorySync">Jetzt abgleichen</button>' : '<button type="button" class="btn bad" data-a="factoryGo">Zurücksetzen</button>'}`);
+}
+async function factoryGo() {
+  const s = Store.status(); if (!await ask('Bist du dir sicher? Alle vorhandenen Daten und Dateien werden ' + (s.linked ? 'auf deinen Geräten gelöscht. In Google Drive kommen sie in den Ordner „Alte Dateien“.' : 'endgültig gelöscht.'), 'Ja, alles zurücksetzen', true)) return;
+  toast('Wird zurückgesetzt. Lass die App bitte offen.'); await Store.reset();
+}
+Store.onReset(remote => { Lock.off(); C = fresh0(); for (const k of ['rechner', 'farben', 'design']) try { localStorage.removeItem(k); } catch {} try { sessionStorage.setItem('neustart', remote ? 'fern' : 'hier'); history.replaceState(null, '', location.pathname + location.search); } catch {} location.reload(); });
+// Hinweis nach dem Neustart, steht über der Einrichtung
+function resetNote() {
+  let w = ''; try { w = sessionStorage.getItem('neustart'); } catch {} if (!w) return ''; const g = Store.status(), id = g.oldDir;
+  return `<p><b>${w === 'fern' ? 'Die App wurde auf einem anderen Gerät zurückgesetzt und beginnt deshalb auch hier von vorne.' : 'Die App ist zurückgesetzt.'}</b>${g.linked ? ` Deine bisherigen Dateien liegen in Google Drive im Ordner ${/^[\w-]+$/.test(id) ? `<a href="https://drive.google.com/drive/folders/${id}" target="_blank" rel="noopener" style="color:inherit">„Alte Dateien“</a>` : '„Alte Dateien“'}. Willst du alles vollständig löschen, lösch diesen Ordner dort selbst und leere den Papierkorb.` : ''}</p>`;
+}
+// Alle Dateien, auf die ein Eintrag zeigt: Kennung und Name
+function fileIds() {
+  const ids = new Map(); for (const f of D.files) ids.set(f.id, f.name); for (const j of D.jobs) if (j.photo) ids.set(j.photo, 'Foto.jpg'); for (const x of [S, ...D.belege]) if (x.logo) ids.set(x.logo, 'Logo.png'); for (const e of D.expenses) if (e.receipt) ids.set(e.receipt, 'Beleg' + (e.receiptType === 'application/pdf' ? '.pdf' : '.jpg'));
+  return ids;
+}
 async function saveSettings(over = {}, text = 'Einstellungen gespeichert. Neue Berechnungen nutzen sie sofort.') {
   need(); const n = k => num($('s-' + k).value), o = { ...S, lossIn: $('s-lossIn').checked, mode: $('s-mode').value, taxMode: $('s-taxMode').value, seller: readSeller('s-') };
   for (const k of ['priceKg', 'watt', 'ct', 'planH', 'wear', 'failPct', 'minPrice', 'start', 'change', 'payDays', 'validDays']) o[k] = n(k);
@@ -849,7 +876,7 @@ async function saveSettings(over = {}, text = 'Einstellungen gespeichert. Neue B
 $('more-view').addEventListener('submit', e => { e.preventDefault(); busy(e.submitter, () => saveSettings()); });
 // Zurück zu Privat. Zurücksetzen leert nur die Firmendaten, ausgestellte Belege tragen ihre eigene Kopie davon.
 async function resetFirm() {
-  if (!await ask('Firmendaten zurücksetzen? Unternehmen, Inhaber, Anschrift, Steuerangaben, Kontakt, Bankverbindung und eigenes Logo werden aus den Einstellungen gelöscht. Aufträge, Bestand, Preise und ausgestellte Rechnungen bleiben. Vorher wird eine Sicherung angelegt.', 'Zurücksetzen', true)) return;
+  if (!await ask('Firmendaten zurücksetzen? Unternehmen, Inhaber, Anschrift, Steuerangaben, Kontakt, Bankverbindung und eigenes Logo werden aus den Einstellungen gelöscht. Aufträge, Bestand, Preise und ausgestellte Rechnungen bleiben gespeichert. Vorher wird eine Sicherung angelegt.', 'Zurücksetzen', true)) return;
   need(); await Store.keep('vor Zurücksetzen'); close();
   await saveSettings({ mode: 'privat', seller: { ...DEFAULTS.seller }, taxMode: DEFAULTS.taxMode, logo: DEFAULTS.logo || '' }, 'Firmendaten zurückgesetzt. Du nutzt die App jetzt privat.');
 }
@@ -869,8 +896,8 @@ function workbook() {
   const wb = XLSX.utils.book_new(), sheet = (name, head, rows) => { const w = XLSX.utils.aoa_to_sheet([head, ...rows]); w['!cols'] = head.map((t, i) => ({ wch: Math.min(42, Math.max(t.length, ...rows.map(r => typeof r[i] === 'object' ? 12 : String(r[i] ?? '').length)) + 2) })); w['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length, c: head.length - 1 } }) }; XLSX.utils.book_append_sheet(wb, w, name); };
   sheet('Übersicht', ['Jahr', 'Monat', 'Einnahmen', 'Ausgaben', 'Ergebnis', 'Filament g', 'Strom kWh', 'Druckzeit Std'], years().slice().reverse().flatMap(y => monthly(y).map(m => [y, m.m, E(m.in), E(m.out), E(m.in - m.out), N(m.g), N(m.kwh), N(m.std)])));
   sheet('Aufträge', ['Erstellt', 'Auftrag', 'Kunde', 'Gruppe', 'Stück', 'Filament g', 'Verlust g', 'Druckzeit Std', 'Planung min', 'Material mit Verlust', 'Strom', 'Planung', 'Zusatzkosten', 'Aufschlag', 'Versand', 'Preis', 'Status', 'Gedruckt am', 'Bezahlt am', 'Notiz'], D.jobs.slice().sort((a, b) => desc(b.createdAt, a.createdAt)).map(j => { const c = j.calc; return [day(j.createdAt), j.name, j.cust, GROUPS[j.group], j.qty, N(c.grams), N(c.loss), N(c.hours), planMinutes(j), E(c.material + (c.verlust || 0)), E(c.strom), E(c.planung), E(c.extra), E(c.auf), E(c.versand), E(c.preis), j.printedAt ? 'Gedruckt' : STAT[j.status], day(j.printedAt), day(j.paidAt), j.note]; }));
-  const bl = (n, f) => sheet(n, ['Nummer', 'Art', 'Datum', 'Kunde', 'Anschrift', 'Bezeichnung', 'Stück', 'Betrag', 'Gültig oder zahlbar bis', 'Storniert', 'Bezahlt am'], D.belege.filter(f).map(b => [b.id, TITLE[b.type], day(b.date), b.customer.name, b.customer.address.replace(/\n/g, ', '), b.text, b.qty, E(b.total), b.type === 'storno' ? '' : day(b.until), b.storno || '', b.type === 'rechnung' && !b.storno ? day(byId('jobs', b.jobId)?.paidAt) : '']));
-  bl('Angebote', b => b.type === 'angebot'); bl('Rechnungen', b => b.type !== 'angebot');
+  const bl = (n, f) => sheet(n, ['Nummer', 'Art', 'Datum', 'Kunde', 'Anschrift', 'Bezeichnung', 'Stück', 'Betrag', 'Gültig oder zahlbar bis', 'Storniert', 'Bezahlt am'], D.belege.filter(b => shown(b) && f(b)).map(b => [b.id, TITLE[b.type], day(b.date), b.customer.name, b.customer.address.replace(/\n/g, ', '), b.text, b.qty, E(b.total), b.type === 'storno' ? '' : day(b.until), b.storno || '', b.type === 'rechnung' && !b.storno ? day(byId('jobs', b.jobId)?.paidAt) : '']));
+  bl('Angebote', b => b.type === 'angebot'); if (biz()) bl('Rechnungen', b => b.type !== 'angebot');
   sheet('Ausgaben', ['Datum', 'Art', 'Bezeichnung', 'Händler', 'Betrag', 'Filament g', 'Strom kWh', 'Beleg vorhanden'], D.expenses.slice().sort((a, b) => desc(b.date, a.date)).map(e => [day(e.date), ETYPE[e.type], e.text, e.vendor || '', E(e.amount), e.grams ? N(e.grams) : '', e.kwh ? N(e.kwh) : '', e.receipt ? 'ja' : 'nein']));
   sheet('Filament', ['Sorte', 'Preis je kg', 'Gekauft g', 'Verbraucht g', 'Rest ca. g'], D.filaments.map(f => [f.name, E(f.priceKg), N(bought(f.id)), N(used(f.id)), N(rest(f))]));
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
@@ -893,7 +920,7 @@ const A = {
   },
   unpend: d => { if (pending[+d.i]?.name === C.plates?.file) C.plates = null; pending.splice(+d.i, 1); if (!pending.length) { C.imp = ''; shot = null; keep(); } drawPend(); drawCalc(); },
   job: d => openJob(d.id), beleg: d => openBeleg(d.id), exp: d => editExp(d.id), addExp: () => editExp(), fil: d => editFil(d.id), mk: d => makeBeleg(d.t, d.id),
-  edit: d => { if (activeInvoice(d.id)) throw fail('Dazu gibt es schon eine Rechnung. Storniere sie zuerst.'); toCalc(byId('jobs', d.id)); },
+  edit: d => { if (activeInvoice(d.id)) throw fail(HASINV()); toCalc(byId('jobs', d.id)); },
   repeat: d => { toCalc(byId('jobs', d.id), true); toast('Mit Datei und Preis übernommen. Ist die Planung schon gemacht, setz sie auf 0.'); },
   print: async d => { const j = byId('jobs', d.id); if (short(j) && !await ask(short(j) + ' Trotzdem als gedruckt buchen?', 'Buchen')) return; printed(j); }, realEdit: d => printed(byId('jobs', d.id)),
   unprint: async d => { const j = byId('jobs', d.id); await put('jobs', j.id, { ...j, printedAt: null, ist: null }); await del('expenses', 'strom-' + j.id); toast('Zurückgenommen. Strom und Filament sind wieder gutgeschrieben.'); },
@@ -902,7 +929,7 @@ const A = {
   offer: async d => { await put('jobs', d.id, { ...byId('jobs', d.id), status: d.s }); },
   getFile: async d => { const f = byId('files', d.id); toast('Datei wird geladen …'); await save(f.name, await loadFile(f)); },
   rmFile: async d => { const j = byId('jobs', d.j); if (!await ask('Datei aus diesem Auftrag löschen?', 'Löschen', true)) return; await put('jobs', j.id, { ...j, fileIds: j.fileIds.filter(i => i !== d.id) }); if (!D.jobs.some(o => o.id !== j.id && o.fileIds?.includes(d.id))) await dropFile(d.id); },
-  rmJob: async d => { const j = byId('jobs', d.id); if (D.belege.some(b => b.jobId === j.id && b.type !== 'angebot')) throw fail('Aufträge mit Rechnung bleiben erhalten.');
+  rmJob: async d => { const j = byId('jobs', d.id); if (D.belege.some(b => b.jobId === j.id && b.type !== 'angebot')) throw fail(biz() ? 'Aufträge mit Rechnung bleiben erhalten.' : 'Zu diesem Auftrag gibt es im Gewerbemodus eine Rechnung. Er bleibt deshalb erhalten.');
     if (!await ask(`„${j.name}“ löschen?` + (j.printedAt ? ' Strom und Filament dieses Drucks werden wieder gutgeschrieben.' : '') + (j.paidAt ? ' Die Einnahme fällt weg.' : ''), 'Löschen', true)) return;
     close(); if (C.id === j.id) { C = fresh0(); keep(); fillCalc(); }
     const only = (j.fileIds || []).filter(i => !C.fileIds.includes(i) && !D.jobs.some(o => o.id !== j.id && o.fileIds?.includes(i)));
@@ -915,29 +942,36 @@ const A = {
   update: () => update(),
   gLink: async () => { const at = step; await Store.link(); await wait(50); toast('Mit Google Drive verbunden.'); if (at === 1 && $('dlg').open) { if (S.setup) close(); else setup(2); } },
   gSync: async () => { if (!Store.status().token) await Store.link(); else if (!await Store.sync()) throw fail(Store.status().problem || 'Der Abgleich hat nicht geklappt.'); toast('Abgeglichen.'); },
-  gUnlink: async () => { if (!await ask('Verbindung zu Google Drive trennen? Deine Daten bleiben auf diesem Gerät und in Drive, werden aber nicht mehr abgeglichen.', 'Trennen', true)) return; await Store.unlink(); render(); },
+  gUnlink: async () => { if (!await ask('Verbindung zu Google Drive trennen? Deine Daten bleiben auf diesem Gerät und in Drive, werden aber nicht mehr abgeglichen.', 'Trennen', true)) return;
+    const weg = await Store.absent(fileIds().keys()); let miss = 0; if (weg.length && !Store.status().token) await Store.link().catch(() => {}); // erst holen, was nur in Drive liegt
+    for (const [i, id] of weg.entries()) { toast(`Datei ${i + 1} von ${weg.length} wird auf dieses Gerät geladen …`); try { await Store.blob(id); } catch { miss++; } }
+    if (miss && !await ask(`${miss === 1 ? '1 Datei liegt' : miss + ' Dateien liegen'} nur in Google Drive und ließ${miss === 1 ? '' : 'en'} sich nicht laden. In der App fehl${miss === 1 ? 't sie' : 'en sie'}, bis du dich wieder verbindest. Trotzdem trennen?`, 'Trotzdem trennen', true)) return;
+    await Store.unlink(); render(); },
+  freeUp: async () => { if (!Store.status().token) await Store.link(); const r = await Store.free(); drawSafe(); toast(`${nf(r.size / 1e6, 1)} MB freigegeben.${r.kept ? ` ${r.kept === 1 ? '1 Datei bleibt' : r.kept + ' Dateien bleiben'} hier, bis sie sicher in Google Drive ${r.kept === 1 ? 'liegt' : 'liegen'}.` : ''}`); },
   setup: d => setup(+d.n), setupLater: () => { later = true; close(); if (!S.tour) tour(0); },
   look: async d => { if (trying) return; need(); const n = { ...S, look: d.l, theme: null }; await put('settings', 'main', n); S = n; paint(null); drawColors(); toast(`Design: ${LOOKS[d.l][0]}`); },
   mode: d => { S = { ...S, mode: d.m }; setup(biz() ? 3 : 4); }, setupSkip: () => { takeSeller(); setup(4); },
-  toPriv: () => show('Zurück zu Privat', `<p>Du schreibst dann private Angebote ohne Firmendaten. Aufträge, Bestand und Preise bleiben. Ausgestellte Rechnungen findest du weiter unter „Aufträge“.</p><div class="modes"><button type="button" class="btn p" data-a="privKeep"><b>Firmendaten behalten</b><span>Sie sind wieder da, wenn du später zu Gewerbe wechselst.</span></button><button type="button" class="btn" data-a="firmDel"><b>Firmendaten zurücksetzen</b><span>Name, Anschrift, Steuerangaben, Bankverbindung und Logo werden gelöscht.</span></button></div>`),
+  factory: () => factory(), factoryGo: () => factoryGo(), factorySync: async () => { await A.gSync(); factory(); },
+  toPriv: () => show('Zurück zu Privat', `<p>Du schreibst dann private Angebote ohne Firmendaten. Aufträge, Bestand und Preise bleiben. Rechnungen und gewerbliche Angebote werden ausgeblendet, nicht gelöscht. Sie sind wieder da, sobald du zu Gewerbe wechselst.</p><div class="modes"><button type="button" class="btn p" data-a="privKeep"><b>Firmendaten behalten</b><span>Sie sind wieder da, wenn du später zu Gewerbe wechselst.</span></button><button type="button" class="btn" data-a="firmDel"><b>Firmendaten zurücksetzen</b><span>Name, Anschrift, Steuerangaben, Bankverbindung und Logo werden gelöscht.</span></button></div>`),
   privKeep: async () => { close(); await saveSettings({ mode: 'privat' }, 'Du nutzt die App jetzt privat. Deine Firmendaten bleiben gespeichert.'); }, firmDel: () => resetFirm(),
   noLogo: () => setLogo(''), docDemo: () => demoBeleg(),
   tour: d => tour(+d.i), tourEnd: () => endTour(), setPin: () => setPin(), lockNow: () => Lock.lock(),
   lockOff: async () => { if (await ask('App-Sperre auf diesem Gerät ausschalten?', 'Ausschalten')) { Lock.off(); drawSafe(); } },
   bio: async () => { if (Lock.bio()) Lock.dropBio(); else try { await Lock.addBio(); toast('Fingerabdruck oder Gesicht ist eingerichtet. Die PIN gilt weiter.'); } catch { throw fail('Das hat auf diesem Gerät nicht geklappt. Die PIN gilt weiter.'); } drawSafe(); },
   checkShared: async () => { if (!Store.status().token) await Store.link(); const n = (await Store.checkShared()).length; toast(n ? 'Achtung: Es gibt freigegebene Dateien.' : 'Keine Datei der App ist freigegeben.'); },
-  backupList: async () => { const L = await Store.backups(), s = Store.status(); show('Frühere Sicherung zurückholen', `<p>Die App geht auf den Stand dieses Tages zurück. Der heutige Stand wird vorher gesichert. Ausgestellte Rechnungen bleiben immer erhalten.</p>${s.linked && !s.token ? '<p class="warn">Die Sicherungen in Google Drive siehst du erst nach dem Abgleichen.</p>' : ''}${L.length ? `<div class="list">${L.map(b => `<button class="it" data-a="rollback" data-id="${h(b.id)}" data-w="${b.where}" data-n="${h(b.name)}"><b>${h(de(b.name) + b.name.slice(10))}</b><span class="mut">${b.where === 'drive' ? 'Google Drive' : 'Dieses Gerät'}</span></button>`).join('')}</div>` : '<p>Noch keine Sicherung vorhanden.</p>'}`); },
+  backupList: async () => { const L = await Store.backups(), s = Store.status(); show('Frühere Sicherung zurückholen', `<p>Die App geht auf den Stand dieses Tages zurück. Der heutige Stand wird vorher gesichert.${biz() ? ' Ausgestellte Rechnungen bleiben immer erhalten.' : ''}</p>${s.linked && !s.token ? '<p class="warn">Die Sicherungen in Google Drive siehst du erst nach dem Abgleichen.</p>' : ''}${L.length ? `<div class="list">${L.map(b => `<button class="it" data-a="rollback" data-id="${h(b.id)}" data-w="${b.where}" data-n="${h(b.name)}"><b>${h(de(b.name) + b.name.slice(10))}</b><span class="mut">${b.where === 'drive' ? 'Google Drive' : 'Dieses Gerät'}</span></button>`).join('')}</div>` : '<p>Noch keine Sicherung vorhanden.</p>'}`); },
   rollback: async d => { const j = await Store.readBackup({ where: d.w, id: d.id }), n = p => j.recs.filter(r => r.d && r.p.startsWith(p)).length; if (!await ask(`Stand vom ${de(d.n)}${d.n.slice(10)} zurückholen? Darin sind ${n('jobs/')} Aufträge, ${n('belege/')} Belege und ${n('expenses/')} Ausgaben. Neuere Änderungen werden ersetzt.`, 'Zurückholen')) return; const r = await Store.rollback(j); await wait(20); C = fresh0(); keep(); fillCalc(); close(); toast(`Stand zurückgeholt.${r.missing ? ` ${r.missing} Dateien waren nicht mehr vorhanden.` : ''}`); }, install: async () => { inst?.prompt(); inst = null; drawSync(); },
   rmExp: async d => { const e = byId('expenses', d.id); if (!await ask('Ausgabe löschen?' + (e.type === 'filament' ? ' Das Filament geht dann auch vom Bestand ab.' : ''), 'Löschen', true)) return; close(); await del('expenses', d.id); if (e.receipt) await assets?.delete(e.receipt).catch(() => {}); },
   receipt: async d => { const e = byId('expenses', d.id), b = await Store.blob(e.receipt); if (e.receiptType !== 'application/pdf') return show('Rechnung', `<img data-b="${h(e.receipt)}" alt="Rechnung vom ${de(e.date)}" style="width:100%">`); await save(`Rechnung ${e.date} ${e.text}.pdf`, b); },
   rmFil: async d => { const f = byId('filaments', d.id), inUse = D.jobs.some(j => j.fil.some(x => x.id === f.id)) || D.expenses.some(e => e.filId === f.id); if (!await ask(`${f.name} aus dem Bestand entfernen?` + (inUse ? ' Alte Aufträge und Einkäufe bleiben erhalten.' : ''), 'Entfernen', true)) return; close(); if (inUse) await put('filaments', f.id, { ...f, hidden: true }); else await del('filaments', f.id); },
   cust: d => { const c = byId('customers', d.id); show('Kunde', `${fld('k-name', 'Name', c.name, 'required maxlength="120"')}<label class="f">Anschrift<textarea id="k-addr" maxlength="400">${h(c.address)}</textarea></label>${fld('k-phone', 'WhatsApp-Nummer', c.phone, 'type="tel" maxlength="30"')}<div class="row"><button class="btn p">Speichern</button><button type="button" class="btn bad" data-a="rmCust" data-id="${h(c.id)}">Löschen</button></div>`, async () => { await put('customers', c.id, { name: $('k-name').value.trim(), address: $('k-addr').value.trim(), phone: $('k-phone').value.trim() }); close(); }); },
-  rmCust: async d => { if (!await ask('Kunden löschen? Aufträge und Rechnungen bleiben erhalten.', 'Löschen', true)) return; close(); await del('customers', d.id); },
+  rmCust: async d => { if (!await ask('Kunden löschen? Aufträge und Belege bleiben erhalten.', 'Löschen', true)) return; close(); await del('customers', d.id); },
   xlsx: async () => { need(); await load('lib/xlsx.full.min.js'); await saveExport(`3D-Druck ${today()}.xlsx`, workbook()); },
   backup: async () => {
-    need(); const L = [['daten.json', JSON.stringify({ app: '3d-druck-preisrechner', v: Store.dataV, date: today(), settings: S, data: D }, null, 1)]], ids = new Map(), miss = [];
-    for (const f of D.files) ids.set(f.id, f.name); for (const j of D.jobs) if (j.photo) ids.set(j.photo, 'Foto.jpg'); for (const x of [S, ...D.belege]) if (x.logo) ids.set(x.logo, 'Logo.png'); for (const e of D.expenses) if (e.receipt) ids.set(e.receipt, 'Beleg' + (e.receiptType === 'application/pdf' ? '.pdf' : '.jpg'));
-    let i = 0; for (const [id, n] of ids) { if (++i % 5 === 1) toast(`Datei ${i} von ${ids.size} …`); try { L.push([`dateien/${id}/${n.replace(/[\\/]/g, '-')}`, await Store.blob(id)]); } catch { miss.push(n); } }
+    need(); const L = [['daten.json', JSON.stringify({ app: '3d-druck-preisrechner', v: Store.dataV, date: today(), settings: S, data: D }, null, 1)]], ids = fileIds(), miss = [], st = Store.status();
+    if (st.linked && !st.token && (await Store.absent(ids.keys())).length) await Store.link(); // Dateien, die nur in Drive liegen, gehören mit hinein
+    let i = 0; for (const [id, n] of ids) { if (++i % 5 === 1) toast(`Datei ${i} von ${ids.size} …`); try { L.push([`dateien/${id}/${n.replace(/[\\/]/g, '-')}`, await Store.blob(id, false)]); } catch { miss.push(n); } }
+    if (miss.length && !await ask(`${miss.length === 1 ? '1 Datei ist' : miss.length + ' Dateien sind'} gerade nicht erreichbar und würde${miss.length === 1 ? '' : 'n'} in der Sicherung fehlen: ${miss.slice(0, 5).join(', ')}. Trotzdem speichern?`, 'Unvollständig speichern')) return;
     await saveExport(`3D-Druck Sicherung ${today()}.zip`, new Blob([await Model.zip(L)], { type: 'application/zip' }));
     if (miss.length) toast(`Sicherung gespeichert, aber ${miss.length} Dateien waren nicht erreichbar.`);
   },
