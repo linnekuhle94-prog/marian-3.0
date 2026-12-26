@@ -137,10 +137,12 @@ const Store = (() => {
   }
   async function readBackup(b) { const j = b.where === 'device' ? await tx('meta', 'readonly', s => s.get(b.id)) : await (await call(`${API}/${b.id}?alt=media`)).json(); if (j?.app !== 'druckpreis' || !Array.isArray(j.recs)) throw err('Diese Sicherung ist nicht lesbar.'); if (j.v > DATA_V) throw err('Diese Sicherung stammt aus einer neueren App-Version. Aktualisiere zuerst die App.'); return { ...j, v: DATA_V, recs: lift(j.recs, j.v) }; }
   const fixed = r => r?.d && r.p.startsWith('belege/') && r.d.type !== 'angebot'; // ausgestellte Rechnungen bleiben immer
-  async function rollback(j) {
-    if (frozen) throw err(OLD, 'old');
-    const d = new Date(), tag = `${day()} ${String(d.getHours()).padStart(2, '0')}.${String(d.getMinutes()).padStart(2, '0')} vor Wiederherstellung`;
+  async function keep(why) {
+    await ready; const d = new Date(), tag = `${day()} ${String(d.getHours()).padStart(2, '0')}.${String(d.getMinutes()).padStart(2, '0')} ${why}`;
     if (idb) await snapshot(tag); if (linked() && token()) await upload({ name: `Sicherung ${tag}.json`, parents: [await folder('backups')], appProperties: { kind: 'backup' } }, dump());
+  }
+  async function rollback(j) {
+    if (frozen) throw err(OLD, 'old'); await keep('vor Wiederherstellung');
     const old = new Map(j.recs.filter(r => r && typeof r.p === 'string' && r.d).map(r => [r.p, r])), hold = new Set([...recs.values()].filter(fixed).flatMap(r => ['jobs/' + r.d.jobId, 'expenses/strom-' + r.d.jobId])), L = [];
     for (const r of recs.values()) if (r.d && !old.has(r.p) && !fixed(r) && !hold.has(r.p)) L.push({ p: r.p, t: stamp(), d: null });
     for (const r of old.values()) if (!fixed(recs.get(r.p)) && JSON.stringify(recs.get(r.p)?.d) !== JSON.stringify(r.d)) L.push({ p: r.p, t: stamp(), d: r.d });
@@ -195,5 +197,5 @@ const Store = (() => {
   const status = () => ({ google: !!clientId(), linked: linked(), token: !!token(), run: state === 'run', problem, behind, last: meta.last || 0, email: meta.email || '', dirty: !!meta.dirty, backup: meta.backup || '', shared: meta.shared || null, checked: meta.checked || 0, local: !!idb, device: meta.device });
   // Ausgegebene Dateien zusätzlich in Drive ablegen, gleicher Name ersetzt die alte Fassung
   async function keepExport(name, b) { if (!linked() || !token()) return false; const f = (await kind('export')).find(x => x.name === name); await upload(f ? {} : { name, parents: [await folder('exports')], appProperties: { kind: 'export' } }, b, f?.id); return true; }
-  return { ready, dataV: DATA_V, lift, snapshot, backups, readBackup, rollback, wipe, checkShared, use: async n => { await ready; return { db, assets }[n] || null; }, blob, url, link, unlink, sync, status, keepExport, watch: f => { watchers.add(f); ready.then(() => f(status())); }, blobs: () => blobs.all(), clientId };
+  return { ready, dataV: DATA_V, lift, snapshot, backups, readBackup, rollback, keep, wipe, checkShared, use: async n => { await ready; return { db, assets }[n] || null; }, blob, url, link, unlink, sync, status, keepExport, watch: f => { watchers.add(f); ready.then(() => f(status())); }, blobs: () => blobs.all(), clientId };
 })();

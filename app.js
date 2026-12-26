@@ -361,6 +361,7 @@ const PRIVNOTE = 'Privates Angebot, keine gewerbliche Tätigkeit. Es wird keine 
 // Private Angebote tragen den Namen der App, keine Angaben zur Person.
 const sellerSnap = () => Object.fromEntries(SELLER.map(k => [k, biz() ? S.seller[k] : '']));
 const MADE = 'Dieses Angebot wurde erstellt mit M.A.R.I.A.N. 3.0';
+const hasFirm = () => !!(S.logo || S.taxMode || SELLER.some(k => S.seller[k]));
 const sellerOk = () => S.taxMode && ['name', 'owner', 'address', 'tax'].every(k => S.seller[k].trim());
 const taxFits = j => (taxNow() === 'regel') === !!j.calc.ust ? '' : `Dieser Auftrag wurde ${j.calc.ust ? 'mit' : 'ohne'} Umsatzsteuer berechnet. Öffne „Bearbeiten“ und speichere ihn neu.`;
 const askSeller = () => { close(); go('more-view'); $('s-name')?.focus(); toast('Für Rechnungen fehlen noch Angaben: Unternehmen, Inhaber, Anschrift, Umsatzsteuer und Steuernummer.'); };
@@ -475,7 +476,7 @@ function belegDoc(b) {
 }
 function paper(b) {
   const d = belegDoc(b), c = docInk(b);
-  return `<div class="paper" style="--dacc:${c.title};--dhead:${c.head};--dtx:${c.tx}">${d.priv ? '<img class="lg own" src="icons/schriftzug-fuer-hell.svg" alt="M.A.R.I.A.N. 3.0">' : b.logo ? `<img class="lg" data-b="${h(b.logo)}" alt="Logo">` : ''}<div class="top"><div>${d.from ? `<div class="from">${h(d.from)}</div>` : ''}<pre>${h(d.to.join('\n'))}</pre></div><div><h2>${d.T}</h2><dl>${d.info.map(i => `<dt>${h(i[0])}</dt><dd>${h(i[1])}</dd>`).join('')}</dl></div></div>
+  return `<div class="paper" style="--dacc:${c.title};--dhead:${c.head};--dtx:${c.tx}">${d.priv || !b.logo ? '<img class="lg own" src="icons/schriftzug-fuer-hell.svg" alt="M.A.R.I.A.N. 3.0">' : `<img class="lg" data-b="${h(b.logo)}" alt="Logo">`}<div class="top"><div>${d.from ? `<div class="from">${h(d.from)}</div>` : ''}<pre>${h(d.to.join('\n'))}</pre></div><div><h2>${d.T}</h2><dl>${d.info.map(i => `<dt>${h(i[0])}</dt><dd>${h(i[1])}</dd>`).join('')}</dl></div></div>
   <b>${h(d.subject)}</b><p>${h(d.hello)}</p><p>${h(d.intro)}</p>
   ${d.split ? `<div><b>${h(d.lead[0])}</b>${d.lead.slice(1).map(x => `<br>${h(x)}`).join('')}</div>` : ''}
   <table><tr><th>Beschreibung</th><th>Menge</th>${d.split ? '' : '<th>Einzelpreis €</th>'}<th>${d.split ? 'Betrag' : 'Gesamt'} €</th></tr>${d.rows.map(r => `<tr><td>${d.split ? h(r.t) : `<b>${h(r.t)}</b>`}${r.sub ? `<br>${h(r.sub)}` : ''}</td><td>${r.q}</td>${d.split ? '' : `<td>${r.one}</td>`}<td>${r.sum}</td></tr>`).join('')}</table>
@@ -489,8 +490,9 @@ async function pdfBlob(b) {
   const set = (z, bold, col = '#222222') => { p.setFont('Rubik', bold ? 'bold' : 'normal'); p.setFontSize(z); p.setTextColor(col); }, put = (t, x, yy = y, o) => p.text(String(t), x, yy, o), right = (t, x, yy = y) => put(t, x, yy, { align: 'right' });
   const room = n => { if (y + n > END) { p.addPage(); y = 25; } }, wrap = (t, w) => p.splitTextToSize(String(t), w), para = (t, w = R - L, dy = 4.8) => { for (const l of wrap(t, w)) { room(dy); put(l, L); y += dy; } };
   p.setProperties({ title: `${d.T} ${b.id}` });
-  if (d.priv) { await load('lib/marke-pdf.js'); const i = p.getImageProperties(MARKE), w = 116; p.addImage(MARKE, 'PNG', 105 - w / 2, 10, w, w * i.height / i.width); }
-  else if (b.logo) try { const u = await new Promise(async (ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(await Store.blob(b.logo)); }), i = p.getImageProperties(u), k = Math.min(70 / i.width, 28 / i.height); p.addImage(u, 'PNG', 105 - i.width * k / 2, 9 + (28 - i.height * k) / 2, i.width * k, i.height * k); } catch { toast('Das Logo ist gerade nicht erreichbar und fehlt im PDF.'); }
+  if (d.priv || !b.logo) { await load('lib/marke-pdf.js'); // ohne eigenes Logo steht immer das der App oben
+    const i = p.getImageProperties(MARKE), w = 116; p.addImage(MARKE, 'PNG', 105 - w / 2, 10, w, w * i.height / i.width); }
+  else try { const u = await new Promise(async (ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(await Store.blob(b.logo)); }), i = p.getImageProperties(u), k = Math.min(70 / i.width, 28 / i.height); p.addImage(u, 'PNG', 105 - i.width * k / 2, 9 + (28 - i.height * k) / 2, i.width * k, i.height * k); } catch { toast('Das Logo ist gerade nicht erreichbar und fehlt im PDF.'); }
   // Anschriftfeld für Fensterumschläge (DIN 5008 Form B)
   set(7, false, '#555555'); const from = wrap(d.from, 82)[0]; if (from) put(from, L, 50); p.setDrawColor('#999999'); p.setLineWidth(0.1); if (from) p.line(L, 51, L + p.getTextWidth(from), 51); set(10.5); let ya = 57; for (const l of d.to.flatMap(x => wrap(x, 82)).slice(0, 7)) { put(l, L, ya); ya += 4.9; }
   set(18, false, c.title); put(d.T, 122, 50); let yi = 58; for (const [k, v] of d.info) { set(8.5, false, '#555555'); put(k, 122, yi); set(8.5); for (const l of wrap(v, 40)) { right(l, R, yi); yi += 4.4; } }
@@ -781,7 +783,7 @@ async function takeLogo(file) {
     const b = await new Promise(r => c.toBlob(r, 'image/png')); return (await assets.upload(b, { type: 'image/png', name: 'Logo.png' })).id;
   } finally { URL.revokeObjectURL(u); }
 }
-const logoFld = () => `<div class="logo"><div><h3>Logo</h3><p class="sm mut">Freiwillig. Es steht oben auf Angeboten und Rechnungen.</p></div>${S.logo ? `<img data-b="${h(S.logo)}" alt="Dein Logo">` : ''}<div class="row"><label class="btn" for="logoFile">${S.logo ? 'Logo ersetzen' : 'Logo hochladen'}</label><input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="vh">${S.logo ? '<button type="button" class="btn" data-a="noLogo">Entfernen</button>' : ''}</div></div>`;
+const logoFld = () => `<div class="logo"><div><h3>Logo</h3><p class="sm mut">${S.logo ? 'Dein Logo steht oben auf Angeboten und Rechnungen. Entfernst du es, gilt wieder das Logo von M.A.R.I.A.N. 3.0.' : 'Oben auf Angeboten und Rechnungen steht das Logo von M.A.R.I.A.N. 3.0. Du kannst es durch dein eigenes ersetzen.'}</p></div>${S.logo ? `<img data-b="${h(S.logo)}" alt="Dein Logo">` : '<img src="icons/schriftzug-fuer-hell.svg" alt="Logo von M.A.R.I.A.N. 3.0">'}<div class="row"><label class="btn" for="logoFile">${S.logo ? 'Logo ersetzen' : 'Eigenes Logo hochladen'}</label><input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="vh">${S.logo ? '<button type="button" class="btn" data-a="noLogo">Entfernen</button>' : ''}</div></div>`;
 async function setLogo(id) { S = { ...S, logo: id }; if (S.setup || !$('dlg').open) await put('settings', 'main', S); for (const e of document.querySelectorAll('.logoBox')) { e.innerHTML = logoFld(); } hydrate(); }
 document.addEventListener('change', e => { if (e.target.id === 'logoFile' && e.target.files[0]) { const f = e.target.files[0]; busy(null, async () => { need(); await setLogo(await takeLogo(f)); toast('Logo gespeichert.'); }); } });
 // Angaben auf Belegen, einmal für die Einrichtung (w-) und einmal für „Mehr“ (s-). Gewerbliche Felder bleiben beim Umschalten erhalten.
@@ -820,7 +822,7 @@ function drawMore() {
   <div id="drive" class="form" style="gap:10px"></div>
   <div id="safe" class="form" style="gap:18px"></div>
   <form id="setForm" class="form" style="gap:28px" autocomplete="off">
-  <div class="form"><h2>Nutzung</h2><label class="f">Wofür nutzt du die App?<select id="s-mode">${opt('privat', 'Privat: rechnen und private Angebote', biz() ? 'gewerbe' : 'privat')}${opt('gewerbe', 'Gewerbe: Angebote und Rechnungen', biz() ? 'gewerbe' : 'privat')}</select></label></div>
+  <div class="form"><h2>Nutzung</h2><label class="f">Wofür nutzt du die App?<select id="s-mode">${opt('privat', 'Privat: rechnen und private Angebote', biz() ? 'gewerbe' : 'privat')}${opt('gewerbe', 'Gewerbe: Angebote und Rechnungen', biz() ? 'gewerbe' : 'privat')}</select></label>${biz() ? '<div class="row"><button type="button" class="btn" data-a="toPriv">Zurück zu Privat</button></div>' : hasFirm() ? '<p class="sm mut">Deine Firmendaten sind noch gespeichert. Private Angebote zeigen sie nicht.</p><div class="row"><button type="button" class="btn" data-a="firmDel">Firmendaten zurücksetzen</button></div>' : ''}</div>
   <div class="form"><h2>Preise</h2><div class="g4">${ufld('s-priceKg', 'Filament', '€/kg', S.priceKg)}${ufld('s-watt', h(S.printer) || 'Drucker', 'W', S.watt)}${ufld('s-ct', 'Strom', 'ct', S.ct)}${ufld('s-planH', 'Planung je Stunde', '€', S.planH)}</div></div>
   <div class="form"><h2>Aufschlag nach Selbstkosten</h2><table><tr><th>Selbstkosten</th><th>Bekannte %</th><th>Verkauf %</th></tr>${step.map((t, i) => `<tr><td>${t}</td><td><input id="s-b${i}" aria-label="Bekannte ${t}" inputmode="decimal" value="${inp(S.pctBek[i])}"></td><td><input id="s-v${i}" aria-label="Verkauf ${t}" inputmode="decimal" value="${inp(S.pctVk[i])}"></td></tr>`).join('')}</table><p class="sm mut">Jeder Satz gilt nur für den Teil in seiner Stufe. Freunde und Familie zahlen Material, Strom und Zusatzkosten ohne Aufschlag.</p></div>
   <div class="form"><h2>Filamentverlust</h2><div class="g4">${ufld('s-start', 'Spülen vor jedem Druck', 'g', S.start)}${ufld('s-change', 'Je Farbwechsel', 'g', S.change)}</div><label class="c"><input type="checkbox" id="s-lossIn"${S.lossIn ? ' checked' : ''}>Verlust in den Preis einrechnen</label><p class="sm mut">Die Angaben aus Bambu Studio enthalten Stützen und Rand schon, das Spülen vor dem Start aber nicht.</p></div>
@@ -835,15 +837,22 @@ function drawMore() {
 }
 $('more-view').addEventListener('input', e => { if (e.target.closest('#setForm')) $('more-view').dataset.dirty = 1; });
 document.addEventListener('change', e => { if (e.target.id !== 's-mode') return; const on = biz(e.target.value), f = $('setForm'); for (const x of f.querySelectorAll('.biz')) x.hidden = !on; });
-$('more-view').addEventListener('submit', e => { e.preventDefault(); busy(e.submitter, async () => {
+async function saveSettings(over = {}, text = 'Einstellungen gespeichert. Neue Berechnungen nutzen sie sofort.') {
   need(); const n = k => num($('s-' + k).value), o = { ...S, lossIn: $('s-lossIn').checked, mode: $('s-mode').value, taxMode: $('s-taxMode').value, seller: readSeller('s-') };
   for (const k of ['priceKg', 'watt', 'ct', 'planH', 'wear', 'failPct', 'minPrice', 'start', 'change', 'payDays', 'validDays']) o[k] = n(k);
   o.payDays = Math.round(o.payDays); o.validDays = Math.round(o.validDays);
   o.pctBek = [0, 1, 2, 3].map(i => n('b' + i)); o.pctVk = [0, 1, 2, 3].map(i => n('v' + i));
-  o.doc = { acc: $('s-dacc').value, head: $('s-dhead').value };
+  o.doc = { acc: $('s-dacc').value, head: $('s-dhead').value }; Object.assign(o, over);
   if (o.seller.name || !biz(o.mode)) o.setup ||= today();
-  await put('settings', 'main', o); S = o; document.activeElement.blur(); delete $('more-view').dataset.dirty; render(); toast('Einstellungen gespeichert. Neue Berechnungen nutzen sie sofort.');
-}); });
+  await put('settings', 'main', o); S = o; document.activeElement.blur(); delete $('more-view').dataset.dirty; render(); toast(text);
+}
+$('more-view').addEventListener('submit', e => { e.preventDefault(); busy(e.submitter, () => saveSettings()); });
+// Zurück zu Privat. Zurücksetzen leert nur die Firmendaten, ausgestellte Belege tragen ihre eigene Kopie davon.
+async function resetFirm() {
+  if (!await ask('Firmendaten zurücksetzen? Unternehmen, Inhaber, Anschrift, Steuerangaben, Kontakt, Bankverbindung und eigenes Logo werden aus den Einstellungen gelöscht. Aufträge, Bestand, Preise und ausgestellte Rechnungen bleiben. Vorher wird eine Sicherung angelegt.', 'Zurücksetzen', true)) return;
+  need(); await Store.keep('vor Zurücksetzen'); close();
+  await saveSettings({ mode: 'privat', seller: { ...DEFAULTS.seller }, taxMode: DEFAULTS.taxMode, logo: DEFAULTS.logo || '' }, 'Firmendaten zurückgesetzt. Du nutzt die App jetzt privat.');
+}
 document.addEventListener('change', e => { if (e.target.id !== 'r-file' || !e.target.files[0]) return; const f = e.target.files[0]; e.target.value = ''; busy(null, async () => {
   need(); let j, z; try { if (/\.zip$/i.test(f.name)) { z = await Model.unzip(f); j = JSON.parse(await z.text('daten.json')); } else j = JSON.parse(await f.text()); } catch {} if (j?.app !== '3d-druck-preisrechner' || !j.data) throw fail('Das ist keine Sicherung dieser App.');
   if (j.v > Store.dataV) throw fail('Diese Sicherung stammt aus einer neueren App-Version. Aktualisiere zuerst die App.');
@@ -910,6 +919,8 @@ const A = {
   setup: d => setup(+d.n), setupLater: () => { later = true; close(); if (!S.tour) tour(0); },
   look: async d => { if (trying) return; need(); const n = { ...S, look: d.l, theme: null }; await put('settings', 'main', n); S = n; paint(null); drawColors(); toast(`Design: ${LOOKS[d.l][0]}`); },
   mode: d => { S = { ...S, mode: d.m }; setup(biz() ? 3 : 4); }, setupSkip: () => { takeSeller(); setup(4); },
+  toPriv: () => show('Zurück zu Privat', `<p>Du schreibst dann private Angebote ohne Firmendaten. Aufträge, Bestand und Preise bleiben. Ausgestellte Rechnungen findest du weiter unter „Aufträge“.</p><div class="modes"><button type="button" class="btn p" data-a="privKeep"><b>Firmendaten behalten</b><span>Sie sind wieder da, wenn du später zu Gewerbe wechselst.</span></button><button type="button" class="btn" data-a="firmDel"><b>Firmendaten zurücksetzen</b><span>Name, Anschrift, Steuerangaben, Bankverbindung und Logo werden gelöscht.</span></button></div>`),
+  privKeep: async () => { close(); await saveSettings({ mode: 'privat' }, 'Du nutzt die App jetzt privat. Deine Firmendaten bleiben gespeichert.'); }, firmDel: () => resetFirm(),
   noLogo: () => setLogo(''), docDemo: () => demoBeleg(),
   tour: d => tour(+d.i), tourEnd: () => endTour(), setPin: () => setPin(), lockNow: () => Lock.lock(),
   lockOff: async () => { if (await ask('App-Sperre auf diesem Gerät ausschalten?', 'Ausschalten')) { Lock.off(); drawSafe(); } },
