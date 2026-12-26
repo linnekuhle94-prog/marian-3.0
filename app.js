@@ -367,20 +367,26 @@ const askSeller = () => { close(); go('more-view'); $('s-name')?.focus(); toast(
 const custOf = name => D.customers.find(c => c.name === name);
 const matOf = j => [...new Set(j.fil.map(f => byId('filaments', f.id)?.name || f.label).filter(Boolean))].join(', ');
 async function upCust(name, v) { if (!name) return; const k = custOf(name), n = { address: '', phone: '', ...k, ...v, name }; if (!k || n.address !== (k.address || '') || n.phone !== (k.phone || '')) await put('customers', k?.id || uid(), n); }
-// Kostenaufstellung aus der Berechnung. Rundungsreste gehen auf den Aufschlag, sonst auf den größten Posten, damit die Summe auf den Cent stimmt.
+// Der Kunde sieht keinen Aufschlag: Der Betrag steckt in „Planung und Arbeitszeit“, dann ohne Minuten. Auch für früher gespeicherte Angebote.
+const WORK = 'Planung und Arbeitszeit', isUp = x => /^(Aufschlag|Anpassung)$/.test(x.t) && x.sum > 0;
+function hideUp(L) {
+  const up = L?.find(isUp); if (!up) return L;
+  const at = L.find(x => x.t === WORK) || up; return L.filter(x => x === at || x !== up).map(x => x === at ? { t: WORK, q: '', sum: at === up ? up.sum : round2(at.sum + up.sum) } : x);
+}
+// Kostenaufstellung aus der Berechnung. Rundungsreste gehen auf die Arbeitszeit mit Aufschlag, sonst auf den größten Posten, damit die Summe auf den Cent stimmt.
 function costItems(j) {
   const c = j.calc, w = j.fil.map(f => f.g * priceOf(f.id)), W = w.reduce((a, x) => a + x, 0), min = planMinutes(j), rest = c.extra - (j.nach || 0) - (j.zub || 0);
-  const L = [...j.fil.map((f, i) => ({ t: 'Material ' + (byId('filaments', f.id)?.name || f.label || 'Filament'), q: gram(f.g * j.qty), sum: W ? c.material * w[i] / W : 0 })),
-    { t: 'Filament für Spülen und Farbwechsel', q: gram(c.loss), sum: c.verlust || 0 }, { t: 'Strom', q: hm(c.hours * 3600) + ' Druck', sum: c.strom }, { t: 'Planung und Arbeitszeit', q: min + ' min', sum: c.planung }, { t: 'Nacharbeit', q: '', sum: j.nach || 0 }, { t: 'Zubehör', q: '', sum: j.zub || 0 }, { t: 'Verschleiß und Fehldrucke', q: '', sum: rest },
-    { t: c.auf < 0 ? 'Nachlass' : c.own ? 'Anpassung' : 'Aufschlag', q: '', sum: c.auf }, { t: 'Versand', q: '', sum: c.versand || 0 }].map(x => ({ ...x, sum: round2(x.sum) })).filter(x => x.sum);
-  const d = round2(c.preis - (c.ust || 0) - L.reduce((a, x) => a + x.sum, 0)); if (d && L.length) { const m = L.find(x => x.t === 'Aufschlag') || L.reduce((a, x) => x.sum > a.sum ? x : a); m.sum = round2(m.sum + d); }
+  const L = hideUp([...j.fil.map((f, i) => ({ t: 'Material ' + (byId('filaments', f.id)?.name || f.label || 'Filament'), q: gram(f.g * j.qty), sum: W ? c.material * w[i] / W : 0 })),
+    { t: 'Filament für Spülen und Farbwechsel', q: gram(c.loss), sum: c.verlust || 0 }, { t: 'Strom', q: hm(c.hours * 3600) + ' Druck', sum: c.strom }, { t: WORK, q: min + ' min', sum: c.planung }, { t: 'Nacharbeit', q: '', sum: j.nach || 0 }, { t: 'Zubehör', q: '', sum: j.zub || 0 }, { t: 'Verschleiß und Fehldrucke', q: '', sum: rest },
+    { t: c.auf < 0 ? 'Nachlass' : c.own ? 'Anpassung' : 'Aufschlag', q: '', sum: c.auf }, { t: 'Versand', q: '', sum: c.versand || 0 }].map(x => ({ ...x, sum: round2(x.sum) })).filter(x => x.sum));
+  const d = round2(c.preis - (c.ust || 0) - L.reduce((a, x) => a + x.sum, 0)); if (d && L.length) { const m = L.find(x => x.t === WORK && !x.q) || L.reduce((a, x) => x.sum > a.sum ? x : a); m.sum = round2(m.sum + d); }
   return L;
 }
 const offerParts = j => ({ items: costItems(j), split: !biz(), parts: j.plates ? plateText(j.plates) : '' });
 // Angebot mit einem Tipp. Ein unverändertes Angebot wird wieder geöffnet statt doppelt angelegt.
 async function offerNow(jid) {
   need(); const j = byId('jobs', jid); if (taxFits(j)) return toast(taxFits(j)); const o = lastOffer(jid), k = custOf(j.cust), mat = matOf(j), text = '3D-Druck: ' + j.name;
-  if (o && o.total === j.calc.preis && o.qty === j.qty && o.jobName === j.name && (o.jobMat ?? '') === mat && o.customer.name === j.cust && taxOf(o) === taxSnap(j).tax && JSON.stringify(o.items) === JSON.stringify(costItems(j)) && o.until >= today()) return openBeleg(o.id);
+  if (o && o.total === j.calc.preis && o.qty === j.qty && o.jobName === j.name && (o.jobMat ?? '') === mat && o.customer.name === j.cust && taxOf(o) === taxSnap(j).tax && JSON.stringify(hideUp(o.items)) === JSON.stringify(costItems(j)) && o.until >= today()) return openBeleg(o.id);
   const b = { type: 'angebot', date: today(), until: today(S.validDays), leistung: '', jobId: jid, customer: { name: j.cust, address: k?.address || '' }, text, jobName: j.name, jobMat: mat, material: mat, versand: j.versand || 0, qty: j.qty, total: j.calc.preis, ...taxSnap(j), note: '', seller: sellerSnap(), ...docSnap(), ...offerParts(j) };
   const nr = await nextNr('AN', b.date); await put('belege', nr, b); await upCust(j.cust, {}); Store.sync();
   if (j.status !== 'angenommen') await put('jobs', jid, { ...j, status: 'angebot' });
@@ -401,7 +407,7 @@ function editOffer(id) {
 }
 function waText(b) {
   const s = b.seller.name || taxOf(b) === 'privat' ? b.seller : S.seller, L = [`*${TITLE[b.type]} ${b.id}*`, `Hallo${b.customer.name ? ' ' + b.customer.name : ''},`, b.type === 'angebot' ? 'hier ist dein Angebot:' : 'hier ist deine Rechnung. Das PDF schicke ich dir dazu.', '', `*${b.text}*`, `Menge: ${b.qty} Stück`];
-  if (b.material) L.push('Material: ' + b.material); if (b.split && b.items) L.push('', ...b.items.map(i => `${i.t}${i.q ? ` (${i.q})` : ''}: ${eur(i.sum)}`), ...(b.ust ? [`Umsatzsteuer: ${eur(b.ust)}`] : []), ''); else if (b.versand) L.push('Versand ist im Preis enthalten.');
+  if (b.material) L.push('Material: ' + b.material); if (b.split && b.items) L.push('', ...hideUp(b.items).map(i => `${i.t}${i.q ? ` (${i.q})` : ''}: ${eur(i.sum)}`), ...(b.ust ? [`Umsatzsteuer: ${eur(b.ust)}`] : []), ''); else if (b.versand) L.push('Versand ist im Preis enthalten.');
   L.push(`*Preis: ${eur(b.total)}*`, `${b.type === 'angebot' ? 'Gültig bis' : 'Zahlbar bis'}: ${de(b.until)}`);
   if (b.type === 'rechnung' && s.bank) L.push('Bankverbindung: ' + s.bank);
   if (b.note) L.push('', b.note);
@@ -455,7 +461,7 @@ const docSnap = () => ({ logo: biz() && S.logo || '', doc: docCol(S.doc) }); // 
 const docInk = b => { const c = docCol(b.doc); return { ...c, tx: contrast(c.head, '#222222') >= 4.5 ? '#222222' : '#ffffff', title: contrast(c.acc, '#ffffff') >= 4.5 ? c.acc : '#222222' }; };
 function belegDoc(b) {
   const an0 = b.type === 'angebot', priv = taxOf(b) === 'privat', s = b.seller, T = TITLE[b.type], regel = taxOf(b) === 'regel', net = round2(b.total - (b.ust || 0)), sgn = b.type === 'storno' ? -1 : 1, sep = b.versand && Math.abs(net) > b.versand, ware = round2(net - (sep ? sgn * b.versand : 0)), one = round2(ware / b.qty), even = Math.abs(one * b.qty - ware) < 0.005;
-  const rows = [{ t: b.text, sub: [b.material && 'Material: ' + b.material, b.versand && !sep && 'inklusive Versand'].filter(Boolean).join(', '), q: `${b.qty} Stk.`, one: even ? nf(one, 2) : 'pauschal', sum: nf(ware, 2) }]; const split = an0 && b.split && b.items?.length > 0; if (split) rows.splice(0, 1, ...b.items.map(i => ({ t: i.t, sub: '', q: i.q, sum: nf(i.sum, 2) }))); else if (sep) rows.push({ t: 'Versand', sub: '', q: '1', one: nf(sgn * b.versand, 2), sum: nf(sgn * b.versand, 2) });
+  const rows = [{ t: b.text, sub: [b.material && 'Material: ' + b.material, b.versand && !sep && 'inklusive Versand'].filter(Boolean).join(', '), q: `${b.qty} Stk.`, one: even ? nf(one, 2) : 'pauschal', sum: nf(ware, 2) }]; const split = an0 && b.split && b.items?.length > 0; if (split) rows.splice(0, 1, ...hideUp(b.items).map(i => ({ t: i.t, sub: '', q: i.q, sum: nf(i.sum, 2) }))); else if (sep) rows.push({ t: 'Versand', sub: '', q: '1', one: nf(sgn * b.versand, 2), sum: nf(sgn * b.versand, 2) });
   const an = b.type === 'angebot', rg = b.type === 'rechnung', who = b.customer.name, from = [s.name, ...s.address.split(/\n|,\s*/)].map(x => x.trim()).filter(Boolean);
   const text = [regel ? '' : steuer(b)]; if (b.note) text.push(b.note);
   if (rg && !b.storno) text.push(`Bitte überweise den Betrag bis zum ${de(b.until)}${s.bank ? ' auf das unten genannte Konto' : ''}. Gib dabei die Rechnungsnummer ${b.id} an.`);
@@ -503,7 +509,7 @@ async function pdfBlob(b) {
 // Muster mit erfundenem Kunden, wird nicht gespeichert
 function demoBeleg() {
   const o = S; S = { ...S, doc: { acc: $('s-dacc').value, head: $('s-dhead').value }, seller: readSeller('s-'), mode: $('s-mode').value, taxMode: $('s-taxMode').value }; const firm = biz();
-  const net = 24, ust = taxNow() === 'regel' ? round2(net * S.vat / 100) : 0, b = { id: `${firm ? 'RE' : 'AN'}-${today().slice(0, 4)}-000`, type: firm ? 'rechnung' : 'angebot', date: today(), until: today(firm ? S.payDays : S.validDays), leistung: firm ? today() : '', customer: { name: 'Muster Kunde', address: 'Beispielweg 1\n12345 Musterstadt' }, text: '3D-Druck: Handyhalter', material: 'PLA Schwarz', versand: 4, qty: 2, total: net + ust, split: !firm, items: firm ? null : [{ t: 'Material PLA Schwarz', q: '100 g', sum: 2.2 }, { t: 'Strom', q: '5 Std 0 min Druck', sum: .26 }, { t: 'Planung und Arbeitszeit', q: '30 min', sum: 10 }, { t: 'Aufschlag', q: '', sum: 7.54 }, { t: 'Versand', q: '', sum: 4 }], tax: firm ? S.taxMode : 'privat', vat: S.vat, ust, note: '', seller: sellerSnap(), ...docSnap() }; S = o;
+  const net = 24, ust = taxNow() === 'regel' ? round2(net * S.vat / 100) : 0, b = { id: `${firm ? 'RE' : 'AN'}-${today().slice(0, 4)}-000`, type: firm ? 'rechnung' : 'angebot', date: today(), until: today(firm ? S.payDays : S.validDays), leistung: firm ? today() : '', customer: { name: 'Muster Kunde', address: 'Beispielweg 1\n12345 Musterstadt' }, text: '3D-Druck: Handyhalter', material: 'PLA Schwarz', versand: 4, qty: 2, total: net + ust, split: !firm, items: firm ? null : [{ t: 'Material PLA Schwarz', q: '100 g', sum: 2.2 }, { t: 'Strom', q: '5 Std 0 min Druck', sum: .26 }, { t: WORK, q: '', sum: 17.54 }, { t: 'Versand', q: '', sum: 4 }], tax: firm ? S.taxMode : 'privat', vat: S.vat, ust, note: '', seller: sellerSnap(), ...docSnap() }; S = o;
   show('Muster', `<p class="sm mut">So ${firm ? 'sehen deine Rechnungen' : 'sehen deine Angebote'} aus. Die Farben gelten nach dem Speichern der Einstellungen.</p>${paper(b)}`); hydrate();
 }
 
