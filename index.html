@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="dark"><head><meta charset="utf-8"><title>M.A.R.I.A.N. 3.0</title>
+<meta name="claude:search" content="M.A.R.I.A.N. 3.0, Preisrechner und Auftragsverwaltung für 3D-Druck. Aus Filament, Druckzeit und Planung entsteht der Verkaufspreis für Freunde, Bekannte oder Verkauf. Druckdateien füllen den Rechner aus, Angebote gehen per WhatsApp raus. Privat oder als Gewerbe nutzbar. Dazu Rechnungen, Ausgaben, Filamentbestand, Übersicht und Excel-Export. Farben einstellbar, der Preis erscheint als gestapelte Druckschichten.">
+<meta name="robots" content="noindex,nofollow">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/; img-src 'self' blob: data:; frame-src https://accounts.google.com/gsi/; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icons/favicon.svg" type="image/svg+xml"><link rel="icon" href="icons/favicon-48.png" sizes="48x48"><link rel="apple-touch-icon" href="icons/icon-192.png"><meta name="theme-color" content="#0b4f57">
+<link rel="stylesheet" href="app.css"></head><body>
+<script src="lock.js"></script>
+<nav id="nav" aria-label="Bereiche"></nav>
+<p id="net" role="status" hidden></p>
+<button id="syncbar" data-a="gSync" hidden></button>
+<main>
+<header class="brand" id="brand"></header>
+<section class="v" id="calc">
+  <div class="price">
+    <div class="row sp"><h1 class="sm" id="calcTitle" style="font-weight:500;font-size:15px">Verkaufspreis</h1><button class="btn" data-a="newCalc" style="min-height:44px">Neu</button></div>
+    <div class="big" id="bigPrice" aria-live="polite">0,00 €</div>
+    <div class="seg" id="seg" role="group" aria-label="Kundengruppe"></div>
+  </div>
+  <form class="form" id="calcForm" autocomplete="off">
+    <div><label class="drop" id="drop" for="c-file"><b>Druckdatei hier ablegen oder antippen</b><span class="sm">Aus einer geslicten 3MF kommen Gramm, Druckzeit und Farbwechsel von selbst. STL, OBJ und STEP gehen auch.</span></label><input type="file" id="c-file" multiple hidden>
+      <ul class="files" id="pend"></ul><p class="imp sm" id="imp" role="status" hidden></p><p class="sm mut" id="src" hidden></p></div>
+    <div class="g2"><label class="f">Was wird gedruckt?<input id="c-name" maxlength="120" placeholder="z. B. Handyhalter"></label><label class="f">Kunde<input id="c-cust" list="custs" maxlength="120" placeholder="Name"></label><datalist id="custs"></datalist></div>
+    <div><div class="sm mut" style="margin-bottom:4px">Filament je Stück</div><div id="fils"></div>
+      <button type="button" class="btn" data-a="addFil">Weitere Farbe</button>
+      <label class="c sm" id="inclRow"><input type="checkbox" id="c-incl">Gramm enthalten den Verlust beim Farbwechsel schon</label></div>
+    <div class="g2"><label class="f">Druckzeit je Stück<span class="unit"><input id="c-h" inputmode="decimal" placeholder="0"><i>Std</i></span></label>
+      <label class="f">&nbsp;<span class="unit"><input id="c-m" inputmode="numeric" placeholder="0" aria-label="Druckzeit Minuten"><i>Min</i></span></label></div>
+    <div class="g2"><div class="sm mut">Planung in Minuten<div class="step" style="margin-top:4px"><button type="button" data-a="plan" data-d="-5" aria-label="5 Minuten weniger">−</button><input id="c-planMin" inputmode="numeric" placeholder="0" aria-label="Planung in Minuten"><button type="button" data-a="plan" data-d="5" aria-label="5 Minuten mehr">+</button></div></div>
+      <div class="sm mut">Arbeitszeit stoppen<button type="button" class="btn" id="watch" data-a="watch" style="width:100%;margin-top:4px;min-height:48px">Stoppuhr starten</button></div></div>
+    <p class="sm mut" id="ffHint" hidden>Freunde und Familie zahlen keine Planung.</p>
+    <details id="more"><summary>Stückzahl, Farbwechsel, Zubehör, Versand und mehr</summary><div class="g4" style="padding-top:6px">
+      <label class="f">Stückzahl<input id="c-qty" inputmode="numeric" placeholder="1"></label>
+      <label class="f">Farbwechsel je Stück<input id="c-changes" inputmode="numeric" placeholder="0"></label>
+      <label class="f">Nacharbeit<span class="unit"><input id="c-nach" inputmode="decimal" placeholder="0"><i>€</i></span></label>
+      <label class="f">Zubehör<span class="unit"><input id="c-zub" inputmode="decimal" placeholder="0"><i>€</i></span></label>
+      <label class="f">Versand, ohne Aufschlag<span class="unit"><input id="c-versand" inputmode="decimal" placeholder="0"><i>€</i></span></label>
+      <label class="f">Eigener Endpreis<span class="unit"><input id="c-own" inputmode="decimal" placeholder="automatisch"><i>€</i></span></label>
+      <label class="f">Eigene Notiz<input id="c-note" maxlength="500"></label></div></details>
+    <p class="warn" id="short" hidden></p>
+    <div class="big3"><button class="btn p" id="saveJob">Speichern</button><button class="btn" data-next="angebot">Als Angebot</button><button class="btn" data-next="rechnung">Als Rechnung</button></div>
+  </form>
+  <div class="stack"><h2>So entsteht der Preis</h2><div class="layers" id="layers"></div><p class="sm" id="calcInfo"></p></div>
+  <div id="recent" hidden></div>
+</section>
+<section class="v" id="jobs" hidden></section>
+<section class="v" id="exp" hidden></section>
+<section class="v" id="stock" hidden></section>
+<section class="v" id="stats" hidden></section>
+<section class="v" id="more-view" hidden></section>
+</main>
+<dialog id="dlg"></dialog><dialog id="askDlg"></dialog><dialog id="tour" aria-labelledby="tourT"></dialog><dialog id="lock" aria-labelledby="lockT"></dialog>
+<div id="toast" popover="manual" role="status"></div>
+<script src="config.js"></script><script src="store.js"></script><script src="calc.js"></script><script src="model.js"></script><script src="app.js"></script>
+</body></html>
