@@ -5,7 +5,9 @@ const Store = (() => {
   /* Aufbau der Daten. Ändert eine neue App-Version den Aufbau, DATA_V um 1 erhöhen und den Umbau in MIGRATE eintragen:
      MIGRATE[2] = (pfad, daten) => neueDaten. Er muss auf jedem Gerät dasselbe ergeben, also ohne Datum oder Zufall.
      Neue freiwillige Felder brauchen das nicht. Ein Gerät mit älterer App gleicht nicht ab, bis es aktualisiert ist. */
-  const DATA_V = 1, MIGRATE = {};
+  const DATA_V = 2, MIGRATE = {
+    2: (p, d) => p === 'settings/main' && !d.wear ? { ...d, wear: 0.38 } : d, // 27.12.2026: Verschleiß ist Standard, eigene Werte bleiben
+  };
   const OLD = 'Ein anderes Gerät nutzt schon eine neuere Version der App.';
   const lift = (list, v = 1) => { for (let n = v + 1; n <= DATA_V; n++) list = list.map(r => r?.d ? { ...r, d: MIGRATE[n](r.p, clone(r.d)) } : r); return list; };
   const recs = new Map(), subs = new Set(), watchers = new Set(), API = 'https://www.googleapis.com/drive/v3/files', UP = 'https://www.googleapis.com/upload/drive/v3/files';

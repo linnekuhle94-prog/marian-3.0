@@ -102,14 +102,14 @@ function drawCalc() {
   $('inclRow').hidden = !(C.incl || num(C.changes)); $('imp').textContent = C.imp; $('imp').hidden = !C.imp;
   const x = C.src || {}, K = Object.keys(SRCN).filter(k => x[k]); $('src').hidden = !K.some(k => x[k] !== 'hand'); $('src').textContent = K.map(k => `${SRCN[k]} ${SRC[x[k]]}`).join(', ') + '. Alles lässt sich von Hand ändern.';
   $('ffHint').hidden = !(C.group === 'ff' && num(C.planMin));
-  const L = [['Umsatzsteuer', r.ust, '#cfe5e6'], [r.own ? 'Anpassung' : 'Aufschlag', r.auf, '#ff8a3d'], ['Versand', r.versand, '#f3b6c8'], ['Zusatzkosten', r.extra, '#c9b8f0'], ['Planung', r.planung, '#ffffff'], ['Strom', r.strom, '#ffd25e'], ['Verlust', r.verlust, '#b7e3a1'], ['Material', r.material, '#7fd4cf']].filter(l => l[1] > 0.0001);
+  const L = [['Umsatzsteuer', r.ust, '#cfe5e6'], [r.own ? 'Anpassung' : 'Aufschlag', r.auf, '#ff8a3d'], ['Versand', r.versand, '#f3b6c8'], ['Zusatzkosten', r.extra - r.wear, '#c9b8f0'], ['Verschleiß', r.wear, '#e3cf9a'], ['Planung', r.planung, '#ffffff'], ['Strom', r.strom, '#ffd25e'], ['Verlust', r.verlust, '#b7e3a1'], ['Material', r.material, '#7fd4cf']].filter(l => l[1] > 0.0001);
   const top = Math.max(...L.map(l => l[1]), 1);
   $('layers').innerHTML = `<svg viewBox="0 0 46 44" aria-hidden="true"><path d="M8 0h30v18H8z" fill="#cfd9da"/><path d="M8 5h30M8 10h30" stroke="#7b8e90" stroke-width="2"/><path d="M13 18h20v9l-7 11h-6l-7-11z" fill="#e0a944"/><path d="M21 38h4v6h-4z" fill="#ff8a3d"/></svg>` +
     (L.length ? L.map(l => `<div style="flex-grow:${(l[1] / top * 10).toFixed(3)};background-color:${l[2]}"><span>${l[0]}</span><span>${eur(l[1])}</span></div>`).join('') : '<div style="background-color:#cfe5e6;flex-grow:0">Gib Filament und Druckzeit ein</div>');
   const info = [];
   if (r.auf < -0.004) info.push(`Dein eigener Preis liegt ${eur(-r.auf)} unter den Kosten.`);
   if (r.kwh) info.push(`${nf(r.kwh, 2)} kWh Strom.`);
-  if (r.grams) info.push(`Vom Bestand gehen ca. ${gram(r.grams + r.loss)} ab, davon ${nf(r.loss, 1, 0)} g Verlust.`);
+  if (r.grams) info.push(`Vom Bestand gehen ca. ${gram(r.grams + r.loss)} ab${r.loss ? `, davon ${nf(r.loss, 1, 0)} g Verlust` : ''}.`);
   $('calcInfo').textContent = info.join(' ');
   const sh = short({ calc: r }); $('short').textContent = sh; $('short').hidden = !sh;
 }
@@ -316,7 +316,7 @@ function printed(j) {
 function openJob(id) {
   const j = byId('jobs', id); if (!j) return close();
   const c = j.calc, inv = biz() && activeInvoice(id), at = $('dlg').scrollTop, same = detail === id, open = same && $('j-more')?.open;
-  const lines = [['Material', c.material], ['Verlust (Spülen, Farbwechsel)', c.verlust || 0], ['Strom', c.strom], ['Planung', c.planung], ['Zusatzkosten', c.extra], ['Versand', c.versand], [c.own ? 'Anpassung' : 'Aufschlag', c.auf], ['Umsatzsteuer', c.ust || 0]].filter(l => Math.abs(l[1]) > 0.0001);
+  const lines = [['Material', c.material], ['Verlust (Spülen, Farbwechsel)', c.verlust || 0], ['Strom', c.strom], ['Planung', c.planung], ['Verschleiß', c.wear || 0], ['Zusatzkosten', c.extra - (c.wear || 0)], ['Versand', c.versand], [c.own ? 'Anpassung' : 'Aufschlag', c.auf], ['Umsatzsteuer', c.ust || 0]].filter(l => Math.abs(l[1]) > 0.0001);
   show(j.name, `<div>${tags(j)}</div>
   <p class="mut">${h([j.cust, GROUPS[j.group], j.qty > 1 ? j.qty + ' Stück' : '', gram(c.grams), nf(c.hours, 1, 0) + ' Std Druck'].filter(Boolean).join(' · '))}</p>${j.plates ? `<p class="mut" style="overflow-wrap:anywhere">${h(plateText(j.plates))} aus ${h(j.plates.file)}</p>` : ''}${j.note ? `<p>${h(j.note)}</p>` : ''}
   ${j.ist ? `<p class="mut">Wirklich gebraucht: ${gram(j.ist.g)}, ${hm(j.ist.min * 60)}</p>` : ''}
@@ -371,17 +371,18 @@ const askSeller = () => { close(); go('more-view'); $('s-name')?.focus(); toast(
 const custOf = name => D.customers.find(c => c.name === name);
 const matOf = j => [...new Set(j.fil.map(f => byId('filaments', f.id)?.name || f.label).filter(Boolean))].join(', ');
 async function upCust(name, v) { if (!name) return; const k = custOf(name), n = { address: '', phone: '', ...k, ...v, name }; if (!k || n.address !== (k.address || '') || n.phone !== (k.phone || '')) await put('customers', k?.id || uid(), n); }
-// Der Kunde sieht keinen Aufschlag: Der Betrag steckt in „Planung und Arbeitszeit“, dann ohne Minuten. Auch für früher gespeicherte Angebote.
+// Der Kunde sieht weder Verschleiß noch Aufschlag. Der Verschleiß steckt im Material (costItems), bei Druckzeit ohne Filament im Strom. Der Betrag steckt in „Planung und Arbeitszeit“, dann ohne Minuten. Auch für früher gespeicherte Angebote.
 const WORK = 'Planung und Arbeitszeit', isUp = x => /^(Aufschlag|Anpassung)$/.test(x.t) && x.sum > 0;
 function hideUp(L) {
+  const wear = L?.find(x => x.t === 'Verschleiß und Fehldrucke'); if (wear) { const to = L.find(x => x.t.startsWith('Material ')) || L.find(x => x.t === 'Strom'); if (to) L = L.filter(x => x !== wear).map(x => x === to ? { ...x, sum: round2(x.sum + wear.sum) } : x); }
   const up = L?.find(isUp); if (!up) return L;
   const at = L.find(x => x.t === WORK) || up; return L.filter(x => x === at || x !== up).map(x => x === at ? { t: WORK, q: '', sum: at === up ? up.sum : round2(at.sum + up.sum) } : x);
 }
 // Kostenaufstellung aus der Berechnung. Rundungsreste gehen auf die Arbeitszeit mit Aufschlag, sonst auf den größten Posten, damit die Summe auf den Cent stimmt.
 function costItems(j) {
-  const c = j.calc, w = j.fil.map(f => f.g * priceOf(f.id)), W = w.reduce((a, x) => a + x, 0), min = planMinutes(j), rest = c.extra - (j.nach || 0) - (j.zub || 0);
-  const L = hideUp([...j.fil.map((f, i) => ({ t: 'Material ' + (byId('filaments', f.id)?.name || f.label || 'Filament'), q: gram(f.g * j.qty), sum: W ? c.material * w[i] / W : 0 })),
-    { t: 'Filament für Spülen und Farbwechsel', q: gram(c.loss), sum: c.verlust || 0 }, { t: 'Strom', q: hm(c.hours * 3600) + ' Druck', sum: c.strom }, { t: WORK, q: min + ' min', sum: c.planung }, { t: 'Nacharbeit', q: '', sum: j.nach || 0 }, { t: 'Zubehör', q: '', sum: j.zub || 0 }, { t: 'Verschleiß und Fehldrucke', q: '', sum: rest },
+  const c = j.calc, w = j.fil.map(f => f.g * priceOf(f.id)), W = w.reduce((a, x) => a + x, 0), min = planMinutes(j), all = c.extra - (j.nach || 0) - (j.zub || 0), wear = c.wear ?? all, fail = all - wear; // ältere Aufträge kennen nur die Summe aus Verschleiß und Fehldrucken
+  const L = hideUp([...j.fil.map((f, i) => ({ t: 'Material ' + (byId('filaments', f.id)?.name || f.label || 'Filament'), q: gram(f.g * j.qty), sum: W ? (c.material + wear) * w[i] / W : 0 })),
+    { t: 'Filament für Spülen und Farbwechsel', q: gram(c.loss), sum: c.verlust || 0 }, { t: 'Strom', q: hm(c.hours * 3600) + ' Druck', sum: c.strom + (W ? 0 : wear) }, { t: WORK, q: min + ' min', sum: c.planung }, { t: 'Nacharbeit', q: '', sum: j.nach || 0 }, { t: 'Zubehör', q: '', sum: j.zub || 0 }, { t: 'Fehldrucke', q: '', sum: fail },
     { t: c.auf < 0 ? 'Nachlass' : c.own ? 'Anpassung' : 'Aufschlag', q: '', sum: c.auf }, { t: 'Versand', q: '', sum: c.versand || 0 }].map(x => ({ ...x, sum: round2(x.sum) })).filter(x => x.sum));
   const d = round2(c.preis - (c.ust || 0) - L.reduce((a, x) => a + x.sum, 0)); if (d && L.length) { const m = L.find(x => x.t === WORK && !x.q) || L.reduce((a, x) => x.sum > a.sum ? x : a); m.sum = round2(m.sum + d); }
   return L;
@@ -586,7 +587,7 @@ function drawStock() {
   const L = D.filaments.filter(f => !f.hidden).sort((a, b) => a.name.localeCompare(b.name));
   $('stock').innerHTML = `<div class="row sp"><h1>Filamentbestand</h1><div class="row"><button class="btn" data-a="fil">Sorte anlegen</button><button class="btn p" data-a="addExp">Einkauf eintragen</button></div></div>` +
     (L.length ? `<div class="spools">${L.map(f => { const r = rest(f); return `<button class="spool" data-a="fil" data-id="${h(f.id)}">${spool(f, r)}<b>${h(f.name)}</b><span class="num">ca. ${gram(r)}</span>${r <= f.warn ? `<span class="tag w">${r <= 0 ? 'Leer' : 'Bald leer'}</span>` : ''}</button>`; }).join('')}</div>` : '<div class="empty"><h2>Noch kein Filament eingetragen</h2><p>Trag einen Einkauf ein oder leg eine angefangene Spule mit ihrem Restgewicht an.</p></div>') +
-    `<p class="mut">Der Rest ist geschätzt: Einkauf minus gedruckte Aufträge minus Verlust. Pro Druck werden ${nf(S.start, 1, 0)} g für das Spülen vor dem Start und ${nf(S.change, 2, 0)} g je Farbwechsel gerechnet. Beides änderst du unter „Mehr“.</p>`;
+    `<p class="mut">Der Rest ist geschätzt: Einkauf minus gedruckte Aufträge minus Verlust. Pro Druck werden ${nf(S.start, 1, 0)} g für das Spülen vor dem Start und ${nf(S.change, 2, 0)} g je Farbwechsel gerechnet. Bei Gramm aus einer geslicten Datei ist das Spülen schon enthalten und kommt nicht dazu. Beide Werte änderst du unter „Mehr“.</p>`;
 }
 function editFil(id) {
   const f = byId('filaments', id) || { name: '', color: '#2b2b2b', priceKg: S.priceKg, warn: 200, korr: 0 }, r = id ? rest(f) : '';
@@ -802,7 +803,7 @@ function sellerFlds(p, firm) {
 const readSeller = p => Object.fromEntries(SELLER.map(k => [k, $(p + k).value.trim()]));
 const takeSeller = () => { S = { ...S, taxMode: biz() ? $('w-taxMode').value : S.taxMode, seller: readSeller('w-') }; };
 // „3.0“ gehört fest zum Namen und zählt nie weiter. Den Stand trägt packen.py ein.
-const STAND = '2026-12-26';
+const STAND = '2026-12-27';
 function setup(n) {
   if (n !== 1 && !fresh) return; const g = Store.status(), nav = (b, x = 'Weiter') => `<div class="row"><button class="btn p">${x}</button>${b ? `<button type="button" class="btn" data-a="setup" data-n="${b}">Zurück</button>` : ''}</div>`, T = i => $(i).value.trim();
   if (n === 1) show('Willkommen', `${brandImg('')}${resetNote()}<p>Hier berechnest du Preise für deine 3D-Drucke und machst daraus Angebote, auf Wunsch auch Rechnungen. Die Einrichtung dauert etwa zwei Minuten.</p>
@@ -828,8 +829,8 @@ function drawMore() {
   <div class="form"><h2>Nutzung</h2><label class="f">Wofür nutzt du die App?<select id="s-mode">${opt('privat', 'Privat: rechnen und private Angebote', biz() ? 'gewerbe' : 'privat')}${opt('gewerbe', 'Gewerbe: Angebote und Rechnungen', biz() ? 'gewerbe' : 'privat')}</select></label>${biz() ? '<div class="row"><button type="button" class="btn" data-a="toPriv">Zurück zu Privat</button></div>' : hasFirm() ? '<p class="sm mut">Deine Firmendaten sind noch gespeichert, aber ausgeblendet. Private Angebote enthalten sie nie.</p><div class="row"><button type="button" class="btn" data-a="firmDel">Firmendaten zurücksetzen</button></div>' : ''}</div>
   <div class="form"><h2>Preise</h2><div class="g4">${ufld('s-priceKg', 'Filament', '€/kg', S.priceKg)}${ufld('s-watt', h(S.printer) || 'Drucker', 'W', S.watt)}${ufld('s-ct', 'Strom', 'ct', S.ct)}${ufld('s-planH', 'Planung je Stunde', '€', S.planH)}</div></div>
   <div class="form"><h2>Aufschlag nach Selbstkosten</h2><table><tr><th>Selbstkosten</th><th>Bekannte %</th><th>Verkauf %</th></tr>${step.map((t, i) => `<tr><td>${t}</td><td><input id="s-b${i}" aria-label="Bekannte ${t}" inputmode="decimal" value="${inp(S.pctBek[i])}"></td><td><input id="s-v${i}" aria-label="Verkauf ${t}" inputmode="decimal" value="${inp(S.pctVk[i])}"></td></tr>`).join('')}</table><p class="sm mut">Jeder Satz gilt nur für den Teil in seiner Stufe. Freunde und Familie zahlen Material, Strom und Zusatzkosten ohne Aufschlag.</p></div>
-  <div class="form"><h2>Filamentverlust</h2><div class="g4">${ufld('s-start', 'Spülen vor jedem Druck', 'g', S.start)}${ufld('s-change', 'Je Farbwechsel', 'g', S.change)}</div><label class="c"><input type="checkbox" id="s-lossIn"${S.lossIn ? ' checked' : ''}>Verlust in den Preis einrechnen</label><p class="sm mut">Die Angaben aus Bambu Studio enthalten Stützen und Rand schon, das Spülen vor dem Start aber nicht.</p></div>
-  <div class="form"><h2>Optionale Zuschläge</h2><p class="sm mut">Bei 0 ändern sie nichts am Preis.</p><div class="g4">${ufld('s-wear', 'Verschleiß je Stunde', '€', S.wear)}${ufld('s-failPct', 'Fehldrucke', '%', S.failPct)}${ufld('s-minPrice', 'Mindestpreis', '€', S.minPrice)}</div></div>
+  <div class="form"><h2>Filamentverlust</h2><div class="g4">${ufld('s-start', 'Spülen vor jedem Druck', 'g', S.start)}${ufld('s-change', 'Je Farbwechsel', 'g', S.change)}</div><label class="c"><input type="checkbox" id="s-lossIn"${S.lossIn ? ' checked' : ''}>Verlust in den Preis einrechnen</label><p class="sm mut">Das Spülen vor jedem Druck kommt nur bei geschätzten und von Hand eingetragenen Gramm dazu. In einer geslicten Datei aus Bambu Studio sind Stützen, Rand und Spülen schon enthalten.</p></div>
+  <div class="form"><h2>Zuschläge</h2><p class="sm mut">Der Verschleiß wird je Druckstunde gerechnet und gilt für alle Kundengruppen. Im Rechner siehst du ihn einzeln, auf dem Angebot steckt er im Material. Voreingestellt sind 0,38 €. Was auf 0 steht, ändert nichts am Preis.</p><div class="g4">${ufld('s-wear', 'Verschleiß je Stunde', '€', S.wear)}${ufld('s-failPct', 'Fehldrucke', '%', S.failPct)}${ufld('s-minPrice', 'Mindestpreis', '€', S.minPrice)}</div></div>
   <div class="form"><h2>Aussehen von ${biz() ? 'Angebot und Rechnung' : 'Angeboten'}</h2><div class="biz" ${biz() ? '' : 'hidden'}><div class="logoBox">${logoFld()}</div></div><div class="g2"><label class="f">Akzentfarbe<input type="color" id="s-dacc" value="${h(docCol(S.doc).acc)}"></label><label class="f">Tabellenkopf<input type="color" id="s-dhead" value="${h(docCol(S.doc).head)}"></label></div><div class="row"><button type="button" class="btn" data-a="docDemo">Muster ansehen</button></div><div class="biz" ${biz() ? '' : 'hidden'}><h2>Deine Angaben</h2>${sellerFlds('s-', true)}</div>
   <div class="g2"><div class="biz" ${biz() ? '' : 'hidden'}>${ufld('s-payDays', 'Zahlungsziel', 'Tage', S.payDays)}</div>${ufld('s-validDays', 'Angebot gültig', 'Tage', S.validDays)}</div></div>
   <button class="btn p">Einstellungen speichern</button></form>
@@ -895,7 +896,7 @@ function workbook() {
   const E = n => ({ t: 'n', v: round2(n || 0), z: '#,##0.00 "€"' }), N = n => ({ t: 'n', v: round2(n || 0), z: '#,##0.00' });
   const wb = XLSX.utils.book_new(), sheet = (name, head, rows) => { const w = XLSX.utils.aoa_to_sheet([head, ...rows]); w['!cols'] = head.map((t, i) => ({ wch: Math.min(42, Math.max(t.length, ...rows.map(r => typeof r[i] === 'object' ? 12 : String(r[i] ?? '').length)) + 2) })); w['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length, c: head.length - 1 } }) }; XLSX.utils.book_append_sheet(wb, w, name); };
   sheet('Übersicht', ['Jahr', 'Monat', 'Einnahmen', 'Ausgaben', 'Ergebnis', 'Filament g', 'Strom kWh', 'Druckzeit Std'], years().slice().reverse().flatMap(y => monthly(y).map(m => [y, m.m, E(m.in), E(m.out), E(m.in - m.out), N(m.g), N(m.kwh), N(m.std)])));
-  sheet('Aufträge', ['Erstellt', 'Auftrag', 'Kunde', 'Gruppe', 'Stück', 'Filament g', 'Verlust g', 'Druckzeit Std', 'Planung min', 'Material mit Verlust', 'Strom', 'Planung', 'Zusatzkosten', 'Aufschlag', 'Versand', 'Preis', 'Status', 'Gedruckt am', 'Bezahlt am', 'Notiz'], D.jobs.slice().sort((a, b) => desc(b.createdAt, a.createdAt)).map(j => { const c = j.calc; return [day(j.createdAt), j.name, j.cust, GROUPS[j.group], j.qty, N(c.grams), N(c.loss), N(c.hours), planMinutes(j), E(c.material + (c.verlust || 0)), E(c.strom), E(c.planung), E(c.extra), E(c.auf), E(c.versand), E(c.preis), j.printedAt ? 'Gedruckt' : STAT[j.status], day(j.printedAt), day(j.paidAt), j.note]; }));
+  sheet('Aufträge', ['Erstellt', 'Auftrag', 'Kunde', 'Gruppe', 'Stück', 'Filament g', 'Verlust g', 'Druckzeit Std', 'Planung min', 'Material mit Verlust', 'Strom', 'Planung', 'Verschleiß', 'Zusatzkosten', 'Aufschlag', 'Versand', 'Preis', 'Status', 'Gedruckt am', 'Bezahlt am', 'Notiz'], D.jobs.slice().sort((a, b) => desc(b.createdAt, a.createdAt)).map(j => { const c = j.calc; return [day(j.createdAt), j.name, j.cust, GROUPS[j.group], j.qty, N(c.grams), N(c.loss), N(c.hours), planMinutes(j), E(c.material + (c.verlust || 0)), E(c.strom), E(c.planung), E(c.wear || 0), E(c.extra - (c.wear || 0)), E(c.auf), E(c.versand), E(c.preis), j.printedAt ? 'Gedruckt' : STAT[j.status], day(j.printedAt), day(j.paidAt), j.note]; }));
   const bl = (n, f) => sheet(n, ['Nummer', 'Art', 'Datum', 'Kunde', 'Anschrift', 'Bezeichnung', 'Stück', 'Betrag', 'Gültig oder zahlbar bis', 'Storniert', 'Bezahlt am'], D.belege.filter(b => shown(b) && f(b)).map(b => [b.id, TITLE[b.type], day(b.date), b.customer.name, b.customer.address.replace(/\n/g, ', '), b.text, b.qty, E(b.total), b.type === 'storno' ? '' : day(b.until), b.storno || '', b.type === 'rechnung' && !b.storno ? day(byId('jobs', b.jobId)?.paidAt) : '']));
   bl('Angebote', b => b.type === 'angebot'); if (biz()) bl('Rechnungen', b => b.type !== 'angebot');
   sheet('Ausgaben', ['Datum', 'Art', 'Bezeichnung', 'Händler', 'Betrag', 'Filament g', 'Strom kWh', 'Beleg vorhanden'], D.expenses.slice().sort((a, b) => desc(b.date, a.date)).map(e => [day(e.date), ETYPE[e.type], e.text, e.vendor || '', E(e.amount), e.grams ? N(e.grams) : '', e.kwh ? N(e.kwh) : '', e.receipt ? 'ja' : 'nein']));
@@ -996,5 +997,5 @@ function render() {
 }
 fillCalc(); fromHash(); boot();
 initSW();
-if (window.__test) Object.assign(window.__test, { waNr, waText, D, S: () => S });
+if (window.__test) Object.assign(window.__test, { waNr, waText, costItems, hideUp, D, S: () => S });
 }

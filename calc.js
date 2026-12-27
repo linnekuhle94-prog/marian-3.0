@@ -1,7 +1,7 @@
 // Reine Rechenlogik, ohne Seite und ohne Datenbank.
 const DEFAULTS = {
   priceKg: 22, watt: 150, ct: 35, planH: 20,
-  wear: 0, failPct: 0, minPrice: 0,
+  wear: 0.38, failPct: 0, minPrice: 0,
   start: 1, change: 0.6, lossIn: true, // g je Druckstart und Farbwechsel; lossIn: kostet auch Geld
   bounds: [20, 50, 100],
   pctBek: [12.5, 10, 7.5, 5],
@@ -24,12 +24,12 @@ function markup(cost, bounds, pcts) {
   return sum;
 }
 
-/* j: {group, fil:[{id,g}], h, m, planMin (alte Aufträge: plan in halben Stunden), incl (Gramm enthält Farbwechsel schon), qty, changes, nach, zub, versand, own}
+/* j: {group, fil:[{id,g}], h, m, planMin (alte Aufträge: plan in halben Stunden), incl (Gramm enthält Farbwechsel schon), src.g 'file' (Gramm aus geslicter Datei, enthält das Spülen vor dem Start schon), qty, changes, nach, zub, versand, own}
    Gramm, Druckzeit und Farbwechsel gelten je Stück, die Planung einmal für den Auftrag. */
 function calcJob(j, S, priceOf) {
   const qty = Math.max(1, Math.round(j.qty || 1));
   const model = j.fil.reduce((a, f) => a + (f.g || 0), 0);
-  const loss1 = model > 0 ? S.start * (j.plates?.sel.length || 1) + (j.incl ? 0 : S.change * (j.changes || 0)) : 0;
+  const loss1 = model > 0 ? (j.src?.g === 'file' ? 0 : S.start * (j.plates?.sel.length || 1)) + (j.incl ? 0 : S.change * (j.changes || 0)) : 0;
   const use = {};
   let material = 0, verlust = 0;
   for (const f of j.fil) {
@@ -53,6 +53,6 @@ function calcJob(j, S, priceOf) {
   let net = round2(cost + auf + versand), preis = round2(net * (1 + vat));
   if (own) { preis = round2(j.own); net = round2(preis / (1 + vat)); auf = net - cost - versand; }
   const ust = round2(preis - net);
-  return { grams: model * qty, loss: loss1 * qty, use, hours, kwh, material, verlust, strom, planung, extra, cost, auf, versand, ust, preis, own };
+  return { grams: model * qty, loss: loss1 * qty, use, hours, kwh, material, verlust, strom, planung, extra, wear, cost, auf, versand, ust, preis, own };
 }
 if (typeof module !== 'undefined') module.exports = { DEFAULTS, GROUPS, planMinutes, round2, markup, calcJob };
