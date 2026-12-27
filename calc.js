@@ -1,7 +1,7 @@
 // Reine Rechenlogik, ohne Seite und ohne Datenbank.
 const DEFAULTS = {
   priceKg: 22, watt: 150, ct: 35, planH: 20,
-  wear: 0.38, failPct: 0, minPrice: 0,
+  wear: 0.1, failPct: 0, minPrice: 0,
   start: 1, change: 0.6, lossIn: true, // g je Druckstart und Farbwechsel; lossIn: kostet auch Geld
   bounds: [20, 50, 100],
   pctBek: [12.5, 10, 7.5, 5],
